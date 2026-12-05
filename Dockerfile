@@ -33,7 +33,8 @@ EXPOSE 8000
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
 
-# Run the application
+# Run the application. app.py reads API_HOST / API_PORT (default 8000)
+# from the environment or backend/.env.
 WORKDIR /app/backend
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "app.py"]
 

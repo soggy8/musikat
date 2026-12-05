@@ -167,13 +167,16 @@ sudo chown -R 1000:1000 /path/to/navidrome/music
 
 FFmpeg is installed in the Docker image. If you see errors, ensure you're using the provided Dockerfile.
 
-### Port already in use
+### Port already in use / changing the port
 
-Change the port mapping in docker-compose.yml:
-```yaml
-ports:
-  - "8001:8000"  # Use port 8001 on host instead
+Set `API_PORT` in a `.env` file next to `docker-compose.yml` (or export it in your shell), then recreate the container:
+```bash
+echo "API_PORT=8001" > .env
+docker compose up -d
 ```
+The container listens on that port and Compose publishes the same port on the host. `API_PORT` in `backend/.env` is ignored under Docker Compose, because Compose sets it explicitly.
+
+With plain `docker run`, pass it as an environment variable: `docker run -e API_PORT=8001 -p 8001:8001 ...`
 
 ## Building the Image Manually
 
