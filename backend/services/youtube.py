@@ -510,6 +510,19 @@ class YouTubeService:
             result['warning'] = 'YouTube blocked some requests (403). Consider configuring YouTube cookies for better reliability.'
         return result
     
+    @staticmethod
+    def is_unavailable_error(error: str) -> bool:
+        """True if yt-dlp failed because this particular video can't be played (try another one)."""
+        e = (error or "").lower()
+        return any(k in e for k in (
+            "not available",
+            "video unavailable",
+            "private video",
+            "has been removed",
+            "blocked it in your country",
+            "uploader has not made this video available",
+        ))
+
     def download_by_video_id(self, video_id: str, output_path: str, output_format: str = None, audio_quality: str = None) -> Dict:
         """Download a specific YouTube video by ID"""
         output_format = (output_format or self.output_format or "mp3").strip().lower()
@@ -527,12 +540,6 @@ class YouTubeService:
             # Format priority: m4a direct > opus/webm direct > bestaudio (non-HLS) > fallback
             'format': 'bestaudio[ext=m4a][protocol!=m3u8]/bestaudio[ext=webm][protocol!=m3u8]/bestaudio[ext=opus][protocol!=m3u8]/bestaudio[protocol!=m3u8]/best[ext=m4a][protocol!=m3u8]/best[ext=webm][protocol!=m3u8]/best[height<=720][protocol!=m3u8]/best',
             'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            # Try different YouTube clients as fallback (helps with 403 errors)
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['tv_embedded'],
-                }
-            },
             'retries': 10,
             'fragment_retries': 10,
             'file_access_retries': 3,
@@ -624,11 +631,15 @@ class YouTubeService:
         try:
             search_result = self.search_candidates(track_name, artist, track_info, num_results=3)
             if search_result.get('success') and search_result.get('candidates'):
-                best_candidate = search_result['candidates'][0]
-                # Auto-select if we have high confidence match
-                if best_candidate['score'] >= CONFIDENCE_THRESHOLD:
-                    print(f"Auto-selected best candidate for download: '{best_candidate['title']}' (Score: {best_candidate['score']}, Source: {best_candidate.get('source')})")
-                    return self.download_by_video_id(best_candidate['video_id'], output_path, output_format, audio_quality)
+                # Auto-select high-confidence matches, best first. If a video turns out to be
+                # unavailable (removed, private, region-locked), try the next one.
+                confident = [c for c in search_result['candidates'] if c['score'] >= CONFIDENCE_THRESHOLD]
+                for candidate in confident:
+                    print(f"Auto-selected candidate for download: '{candidate['title']}' (Score: {candidate['score']}, Source: {candidate.get('source')})")
+                    result = self.download_by_video_id(candidate['video_id'], output_path, output_format, audio_quality)
+                    if result.get('success') or not self.is_unavailable_error(result.get('error', '')):
+                        return result
+                    print(f"Candidate {candidate['video_id']} is unavailable, trying the next match: {result.get('error')}")
         except Exception as e:
             print(f"Pre-download search failed: {e}")
 
@@ -653,12 +664,6 @@ class YouTubeService:
             'format': 'bestaudio[ext=m4a][protocol!=m3u8]/bestaudio[ext=webm][protocol!=m3u8]/bestaudio[ext=opus][protocol!=m3u8]/bestaudio[protocol!=m3u8]/best[ext=m4a][protocol!=m3u8]/best[ext=webm][protocol!=m3u8]/best[height<=720][protocol!=m3u8]/best',
             # Robust user agent to avoid 403 errors
             'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            # Try different YouTube clients as fallback (helps with 403 errors)
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['tv_embedded'],  # Try multiple clients
-                }
-            },
             # Retry configuration for network issues and 403 errors
             'retries': 10,
             'fragment_retries': 10,
@@ -794,11 +799,6 @@ class YouTubeService:
             'noplaylist': True,
             'skip_download': True,
             'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['tv_embedded'],
-                }
-            },
         }
         ydl_opts = self._add_cookies_to_opts(ydl_opts)
 

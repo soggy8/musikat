@@ -1,0 +1,52 @@
+"""Auto-download should skip unavailable videos and try the next confident match."""
+
+from __future__ import annotations
+
+from services.youtube import CONFIDENCE_THRESHOLD, YouTubeService
+
+
+def _service(monkeypatch, results: dict) -> tuple[YouTubeService, list]:
+    svc = YouTubeService.__new__(YouTubeService)
+    svc.output_format = "mp3"
+    svc.audio_quality = "320"
+    tried: list = []
+    monkeypatch.setattr(svc, "search_candidates", lambda *a, **k: {
+        "success": True,
+        "candidates": [
+            {"video_id": "v1", "title": "A", "score": CONFIDENCE_THRESHOLD + 20},
+            {"video_id": "v2", "title": "B", "score": CONFIDENCE_THRESHOLD + 10},
+            {"video_id": "v3", "title": "C", "score": CONFIDENCE_THRESHOLD - 30},
+        ],
+    })
+
+    def fake_download(video_id, *a, **k):
+        tried.append(video_id)
+        return results[video_id]
+
+    monkeypatch.setattr(svc, "download_by_video_id", fake_download)
+    return svc, tried
+
+
+def test_unavailable_video_falls_back_to_next_candidate(monkeypatch) -> None:
+    svc, tried = _service(monkeypatch, {
+        "v1": {"success": False, "error": "ERROR: [youtube] v1: This video is not available"},
+        "v2": {"success": True, "file_path": "/tmp/x.mp3"},
+    })
+    result = svc.search_and_download("Song", "Artist", "/tmp/out.mp3")
+    assert result["success"] is True
+    assert tried == ["v1", "v2"]
+
+
+def test_other_errors_are_not_retried_with_other_candidates(monkeypatch) -> None:
+    svc, tried = _service(monkeypatch, {
+        "v1": {"success": False, "error": "YouTube blocked the request (HTTP 403)."},
+    })
+    result = svc.search_and_download("Song", "Artist", "/tmp/out.mp3")
+    assert result["success"] is False
+    assert tried == ["v1"]
+
+
+def test_is_unavailable_error() -> None:
+    assert YouTubeService.is_unavailable_error("ERROR: [youtube] x: Video unavailable")
+    assert YouTubeService.is_unavailable_error("This video is not available")
+    assert not YouTubeService.is_unavailable_error("HTTP Error 403: Forbidden")
