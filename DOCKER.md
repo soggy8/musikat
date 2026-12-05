@@ -163,6 +163,10 @@ sudo chown -R 1000:1000 /path/to/navidrome/music
 # Or adjust permissions as needed
 ```
 
+### Build hangs at `apt-get install ffmpeg`
+
+The `debconf: unable to initialize frontend` lines are harmless. If the step sits there for minutes, the build container usually can't reach the Debian mirrors (DNS, MTU or firewall issues with Docker's bridge network). Build with the host network instead: uncomment `network: host` under `build:` in `docker-compose.yml`, or run `docker build --network host -t musikat .`.
+
 ### FFmpeg not found
 
 FFmpeg is installed in the Docker image. If you see errors, ensure you're using the provided Dockerfile.

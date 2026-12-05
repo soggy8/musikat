@@ -5,6 +5,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # If the build hangs at "apt-get install ffmpeg", Docker's build network
+      # may not reach the Debian mirrors; uncomment to build with the host network:
+      # network: host
     container_name: musikat
     restart: unless-stopped
     ports:

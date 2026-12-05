@@ -2,7 +2,10 @@
 FROM python:3.11-slim
 
 # Install system dependencies
-RUN apt-get update && apt-get install -y \
+# --no-install-recommends keeps the download small (ffmpeg pulls in hundreds of MB
+# of optional packages otherwise); noninteractive avoids debconf prompts.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
