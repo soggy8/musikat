@@ -8,6 +8,11 @@ import time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 
+# Since February 2026, Spotify rejects search requests from Development Mode apps
+# with limit > 10 ("Invalid limit"). Larger result sets must be paged with offset.
+SEARCH_PAGE_SIZE = 10
+SEARCH_MAX_RESULTS = 50
+
 
 class SpotifyService:
     def __init__(self):
@@ -51,12 +56,32 @@ class SpotifyService:
                         continue
                     raise
 
+    def _search_items(self, query: str, search_type: str, limit: int) -> List[Dict]:
+        """Run a search, paging in chunks Spotify accepts, until `limit` items are collected."""
+        key = f"{search_type}s"
+        limit = max(1, min(int(limit or 20), SEARCH_MAX_RESULTS))
+        items: List[Dict] = []
+        offset = 0
+        while len(items) < limit:
+            page_size = min(SEARCH_PAGE_SIZE, limit - len(items))
+            results = self._call(
+                self.client.search, q=query, type=search_type,
+                limit=page_size, offset=offset, market='MX',
+            )
+            page = results[key]
+            batch = page.get("items") or []
+            # Spotify occasionally returns null entries in search results
+            items.extend(item for item in batch if item)
+            if len(batch) < page_size or not page.get("next"):
+                break
+            offset += page_size
+        return items[:limit]
+
     def search_tracks(self, query: str, limit: int = 20) -> List[Dict]:
         """Search for tracks on Spotify"""
         try:
-            results = self._call(self.client.search, q=query, type='track', limit=limit, market='MX')
             tracks = []
-            for item in results["tracks"]["items"]:
+            for item in self._search_items(query, 'track', limit):
                 tracks.append({
                     "id": item["id"],
                     "name": item["name"],
@@ -101,9 +126,8 @@ class SpotifyService:
     def search_albums(self, query: str, limit: int = 20) -> List[Dict]:
         """Search for albums on Spotify"""
         try:
-            results = self._call(self.client.search, q=query, type='album', limit=limit, market='MX')
             albums = []
-            for item in results["albums"]["items"]:
+            for item in self._search_items(query, 'album', limit):
                 albums.append({
                     "id": item["id"],
                     "name": item["name"],
