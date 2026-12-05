@@ -41,6 +41,21 @@ def _track_from_api(t: dict) -> Dict:
     }
 
 
+def _get_album_tracks(album_id: str) -> List[Dict]:
+    """All tracks of an album, following Deezer's pagination."""
+    tracks: List[Dict] = []
+    data = _get(f"/album/{album_id}/tracks", {"limit": 100})
+    while True:
+        tracks.extend(_track_from_api(t) for t in data.get("data") or [])
+        next_url = data.get("next")
+        if not next_url or len(tracks) >= 1000:
+            break
+        r = requests.get(next_url, timeout=15)
+        r.raise_for_status()
+        data = r.json()
+    return tracks
+
+
 class DeezerService:
     def search_tracks(self, query: str, limit: int = 20) -> List[Dict]:
         limit = max(1, min(int(limit), 100))
@@ -96,24 +111,18 @@ class DeezerService:
         cover = album.get("cover_xl") or album.get("cover_big") or album.get("cover_medium")
         release_date = (album.get("release_date") or "")[:10]
 
-        tracks = []
-        track_list = album.get("tracks") or {}
-        items = track_list.get("data") or []
-        for t in items:
-            tracks.append(_track_from_api(t))
-
-        next_url = track_list.get("next")
-        while next_url:
+        # /album/{id} embeds at most 25 tracks and gives no "next" link, so larger
+        # albums must be read from /album/{id}/tracks, which pages properly.
+        embedded = (album.get("tracks") or {}).get("data") or []
+        tracks = [_track_from_api(t) for t in embedded]
+        nb_tracks = int(album.get("nb_tracks") or 0)
+        if nb_tracks > len(embedded):
             try:
-                page = requests.get(next_url, timeout=15)
-                page.raise_for_status()
-                chunk = page.json()
-                for t in chunk.get("data") or []:
-                    tracks.append(_track_from_api(t))
-                next_url = chunk.get("next")
+                full = _get_album_tracks(album_id)
+                if len(full) >= len(tracks):
+                    tracks = full
             except Exception as e:
-                print(f"Deezer album tracks pagination: {e}")
-                break
+                print(f"Deezer album tracks lookup error: {e}")
 
         for i, tr in enumerate(tracks, start=1):
             tr["track_number"] = i
