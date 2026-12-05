@@ -122,6 +122,7 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `DOWNLOAD_DIR` | Server temp/staging for downloads (default `./downloads`) |
 | `OUTPUT_FORMAT` / `AUDIO_QUALITY` | Default encode settings |
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
+| `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |
 | `API_HOST` / `API_PORT` | Bind address |
 | `CORS_ORIGINS` | Comma-separated allowed origins |
 
@@ -201,7 +202,7 @@ musikat/
 
 - Install FFmpeg and ensure it is on `PATH`.
 - Install Deno and ensure it is on `PATH` (`deno --version`). Warnings like "No supported JavaScript runtime could be found" or "Signature solving failed" mean yt-dlp cannot find it.
-- Update yt-dlp (`pip install -U "yt-dlp[default]"`); YouTube changes often break older versions.
+- Update yt-dlp (`pip install -U "yt-dlp[default]"`); YouTube changes often break older versions. The Docker image does this on every container start, so `docker restart musikat` is enough there.
 - Export **cookies** (Netscape format) and set `YOUTUBE_COOKIES_PATH` (see [yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)). Cookies expire; re-export if downloads start failing.
 
 ### Navidrome: file not appearing or upload fails

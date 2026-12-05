@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend code
 COPY backend/ ./backend/
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # Create downloads directory
 RUN mkdir -p /app/downloads/temp
@@ -39,5 +41,7 @@ ENV PYTHONPATH=/app
 # Run the application. app.py reads API_HOST / API_PORT (default 8000)
 # from the environment or backend/.env.
 WORKDIR /app/backend
+# The entrypoint updates yt-dlp first (YTDLP_AUTO_UPDATE=false to skip).
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["python", "app.py"]
 
