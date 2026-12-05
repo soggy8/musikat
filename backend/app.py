@@ -104,7 +104,7 @@ from services.navidrome import NavidromeService
 from utils.file_handler import get_download_path
 from utils.navidrome_library_sync import start_navidrome_library_sync_background
 
-app = FastAPI(title="Musikat API", version="1.0.0")
+app = FastAPI(title="Musikat API", version="1.1.0")
 
 init_jobs_db()
 _stale = reset_stale_inflight_jobs()
