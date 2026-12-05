@@ -2,10 +2,11 @@ fastapi==0.104.1
 jinja2>=3.1.6
 uvicorn[standard]==0.24.0
 spotipy==2.23.0
-yt-dlp>=2024.12.20
+# [default] pulls in yt-dlp-ejs, the YouTube challenge solver scripts (needs a JS runtime, e.g. deno)
+yt-dlp[default]>=2025.11.12
 mutagen==1.47.0
 python-multipart==0.0.6
-requests==2.31.0
+requests>=2.32.2,<3  # yt-dlp[default] requires >=2.32.2
 aiofiles==23.2.1
 pydantic==2.5.0
 python-dotenv==1.0.0

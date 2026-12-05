@@ -36,7 +36,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 **Docker:** Docker and Docker Compose  
 
-**Manual:** Python 3.8+ (3.11+ recommended), **FFmpeg** on `PATH`, optional Navidrome instance  
+**Manual:** Python 3.10+ (3.11+ recommended), **FFmpeg** and **[Deno](https://deno.com)** on `PATH`, optional Navidrome instance  
 
 **Spotify** in the UI requires `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `backend/.env`.
 
@@ -70,6 +70,8 @@ pip install -r requirements.txt
 ```
 
 Install **FFmpeg** (e.g. `sudo apt install ffmpeg` on Debian/Ubuntu, `brew install ffmpeg` on macOS).
+
+Install **Deno** (`curl -fsSL https://deno.land/install.sh | sh`, or `brew install deno`). yt-dlp needs a JavaScript runtime to solve YouTube's challenges ([EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS)); without one, many videos fail with "This video is not available" or "Signature solving failed". The Docker image already includes it.
 
 ## Configuration (`backend/.env`)
 
@@ -198,6 +200,8 @@ musikat/
 ### YouTube errors (“Sign in to confirm you’re not a bot”, 403, etc.)
 
 - Install FFmpeg and ensure it is on `PATH`.
+- Install Deno and ensure it is on `PATH` (`deno --version`). Warnings like "No supported JavaScript runtime could be found" or "Signature solving failed" mean yt-dlp cannot find it.
+- Update yt-dlp (`pip install -U "yt-dlp[default]"`); YouTube changes often break older versions.
 - Export **cookies** (Netscape format) and set `YOUTUBE_COOKIES_PATH` (see [yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)). Cookies expire; re-export if downloads start failing.
 
 ### Navidrome: file not appearing or upload fails

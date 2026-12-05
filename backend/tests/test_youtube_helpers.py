@@ -80,3 +80,17 @@ def test_resolve_downloaded_audio_fallback_same_stem_different_ext(tmp_path) -> 
         str(base), "flac", False, {}, ydl
     )
     assert out == str(mp3)
+
+
+def test_js_runtime_prefers_deno(monkeypatch) -> None:
+    import services.youtube as yt
+
+    monkeypatch.setattr(yt.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert YouTubeService._js_runtime_opts() == {}
+
+
+def test_js_runtime_falls_back_to_node(monkeypatch) -> None:
+    import services.youtube as yt
+
+    monkeypatch.setattr(yt.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    assert YouTubeService._js_runtime_opts() == {"js_runtimes": {"node": {"path": "/usr/bin/node"}}}

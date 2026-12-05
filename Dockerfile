@@ -6,6 +6,11 @@ RUN apt-get update && apt-get install -y \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# JavaScript runtime for yt-dlp's YouTube challenge solver (EJS).
+# Without it many videos fail or only expose low-quality formats.
+# https://github.com/yt-dlp/yt-dlp/wiki/EJS
+COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
+
 # Set working directory
 WORKDIR /app
 

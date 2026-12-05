@@ -3,6 +3,7 @@ from ytmusicapi import YTMusic
 import os
 import re
 import math
+import shutil
 from difflib import SequenceMatcher
 from typing import Optional, Dict, List, Any, Tuple
 from pathlib import Path
@@ -152,6 +153,25 @@ class YouTubeService:
             except OSError:
                 pass
         return None
+
+    @staticmethod
+    def _js_runtime_opts() -> Dict:
+        """yt-dlp needs a JS runtime to solve YouTube challenges (EJS) and only looks for
+        deno by default. If deno is missing but node or bun is installed, use that."""
+        if shutil.which("deno"):
+            return {}
+        for runtime in ("node", "bun"):
+            path = shutil.which(runtime)
+            if path:
+                return {"js_runtimes": {runtime: {"path": path}}}
+        return {}
+
+    def _add_common_opts(self, ydl_opts: Dict) -> Dict:
+        """Options shared by every yt-dlp call: cookies and JS runtime."""
+        ydl_opts = self._add_cookies_to_opts(ydl_opts)
+        for key, value in self._js_runtime_opts().items():
+            ydl_opts.setdefault(key, value)
+        return ydl_opts
 
     def _add_cookies_to_opts(self, ydl_opts: Dict) -> Dict:
         """Add cookies to yt-dlp options if configured."""
@@ -432,7 +452,7 @@ class YouTubeService:
                 'default_search': f'ytsearch{num_results}',
                 'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             }
-            ydl_opts = self._add_cookies_to_opts(ydl_opts)
+            ydl_opts = self._add_common_opts(ydl_opts)
 
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -586,7 +606,7 @@ class YouTubeService:
                     ]
                 }
 
-        ydl_opts = self._add_cookies_to_opts(ydl_opts)
+        ydl_opts = self._add_common_opts(ydl_opts)
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -713,7 +733,7 @@ class YouTubeService:
                     ]
                 }
 
-        ydl_opts = self._add_cookies_to_opts(ydl_opts)
+        ydl_opts = self._add_common_opts(ydl_opts)
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -800,7 +820,7 @@ class YouTubeService:
             'skip_download': True,
             'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         }
-        ydl_opts = self._add_cookies_to_opts(ydl_opts)
+        ydl_opts = self._add_common_opts(ydl_opts)
 
         # Build a canonical URL if a bare ID was provided
         url = url_or_id

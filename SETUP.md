@@ -7,9 +7,10 @@
 # Ubuntu/Debian
 sudo apt update
 sudo apt install python3 python3-pip python3-venv ffmpeg
+curl -fsSL https://deno.land/install.sh | sh   # JS runtime yt-dlp needs for YouTube
 
 # macOS
-brew install python3 ffmpeg
+brew install python3 ffmpeg deno
 
 # Windows
 # Download Python from python.org
