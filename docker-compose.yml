@@ -2,6 +2,9 @@ version: '3.8'
 
 services:
   musikat:
+    # To skip building, use the prebuilt image (amd64 and arm64, e.g. Raspberry Pi 4/5):
+    # comment out the "build:" block below and uncomment this line.
+    # image: ghcr.io/soggy8/musikat:latest
     build:
       context: .
       dockerfile: Dockerfile

@@ -27,6 +27,15 @@ Default catalog is **Deezer** (no API key). Optional **Spotify**: set credential
 
 **Done!** Open http://localhost:8000 in your browser.
 
+### Prebuilt image (no build, works on Raspberry Pi)
+
+A ready image is published for **amd64** and **arm64** (Raspberry Pi 4/5 with a 64-bit OS, other ARM boards):
+
+- `ghcr.io/soggy8/musikat:latest`: the newest commit on `main`
+- `ghcr.io/soggy8/musikat:1.2.0` (or `:1.2`): a fixed release (version tags start with the next release after v1.1.0)
+
+In `docker-compose.yml`, comment out the `build:` block and uncomment `image: ghcr.io/soggy8/musikat:latest`, then run `docker compose pull && docker compose up -d`.
+
 ### Optional: Connect to Navidrome
 
 If you want to download directly to Navidrome, edit `docker-compose.yml`:
