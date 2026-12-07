@@ -50,3 +50,14 @@ def test_isrc_match_and_incremental_runs(tmp_path, monkeypatch, ext, codec):
     sync.run_navidrome_library_sync(Catalog(), None)
     assert recorded == [("isrc-hit", "deezer")]
     assert Catalog.calls == 1  # second run skipped the unchanged file
+
+
+def test_non_latin_titles_match():
+    from utils.navidrome_library_sync import _best_catalog_id
+
+    hits = [{"id": "1", "artist": "Тоше Проески", "name": "Бидини"},
+            {"id": "2", "artist": "Тоше Проески", "name": "Жива рана"}]
+    assert _best_catalog_id(hits, "Тоше Проески", "Жива рана") == "2"
+    assert _best_catalog_id(hits, "Тоше Проески", "Друга песна") is None
+    assert _best_catalog_id([{"id": "3", "artist": "米津玄師", "name": "Lemon"}], "米津玄師", "Lemon") == "3"
+    assert _best_catalog_id([{"id": "4", "artist": "Beyoncé", "name": "Halo"}], "Beyonce", "Halo") == "4"

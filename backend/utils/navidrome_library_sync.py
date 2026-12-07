@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import threading
+import unicodedata
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,9 +20,12 @@ AUDIO_EXTENSIONS = frozenset(
 
 
 def _norm(s: str) -> str:
+    """Letters and digits only, in any script, without accents or case:
+    "Beyoncé" -> "beyonce", "Тоше Проески" -> "тошепроески"."""
     if not s:
         return ""
-    return re.sub(r"[^a-z0-9]+", "", s.lower())
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", "", s.casefold())
 
 
 def _norm_title(s: str) -> str:
