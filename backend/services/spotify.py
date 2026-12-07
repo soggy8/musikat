@@ -11,6 +11,11 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from services.errors import CatalogUnavailable, NotFound
 
+PLAYLIST_WITHHELD = (
+    "Spotify only lets this app read the songs of playlists made (or co-edited) by the "
+    "Spotify account that owns the app. Use a Deezer link for this playlist instead."
+)
+
 # Since February 2026, Spotify rejects search requests from Development Mode apps
 # with limit > 10 ("Invalid limit"). Larger result sets must be paged with offset.
 SEARCH_PAGE_SIZE = 10
@@ -221,20 +226,35 @@ class SpotifyService:
             return None
 
     def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
-        """Public playlist with all its tracks. Spotify's own editorial and algorithmic
-        playlists are not available to API apps, so those return None."""
+        """Playlist with all its tracks. Spotify's own editorial and algorithmic
+        playlists are not available to API apps, so those return None.
+
+        Since February 2026 Spotify gives Development Mode apps the songs of a
+        playlist only if the app's owner made it or collaborates on it; for other
+        playlists the songs are left out (or the request is refused), and this
+        raises CatalogUnavailable explaining that.
+        """
         try:
-            pl = self._call(
-                self.client.playlist, playlist_id,
-                fields="id,name,owner(display_name),images,external_urls",
-            )
+            pl = self._call(self.client.playlist, playlist_id)
+            # Old responses list songs under "tracks", new ones under "items"; with
+            # neither, Spotify withheld them.
+            if not isinstance(pl.get("items"), dict) and not isinstance(pl.get("tracks"), dict):
+                raise CatalogUnavailable(PLAYLIST_WITHHELD)
             tracks: List[Dict] = []
             offset = 0
             while offset < 2000:
-                page = self._call(self.client.playlist_items, playlist_id,
-                                  limit=50, offset=offset, additional_types=("track",))
+                try:
+                    page = self._call(self.client.playlist_items, playlist_id,
+                                      limit=50, offset=offset, additional_types=("track",))
+                except CatalogUnavailable as e:
+                    if getattr(e.__cause__, "http_status", None) == 403:
+                        raise CatalogUnavailable(PLAYLIST_WITHHELD) from e
+                    raise
                 for entry in page.get("items") or []:
-                    item = (entry or {}).get("track")
+                    entry = entry or {}
+                    # "track" was renamed "item" in February 2026; the old key may
+                    # still be sent, possibly as a plain true
+                    item = next((v for v in (entry.get("item"), entry.get("track")) if isinstance(v, dict)), None)
                     # Skip episodes, local files and tracks removed from Spotify
                     if not item or item.get("type") != "track" or not item.get("id") or item.get("is_local"):
                         continue

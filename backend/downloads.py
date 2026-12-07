@@ -390,6 +390,9 @@ def queue_track_batch(
     if location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
 
+    if not tracks:
+        raise HTTPException(status_code=400, detail=f"This {kind} has no tracks that can be downloaded.")
+
     to_queue = []
     seen = set()
     for track in tracks:
