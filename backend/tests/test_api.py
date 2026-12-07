@@ -69,7 +69,8 @@ def test_login_required_when_password_set(client: TestClient, monkeypatch) -> No
     assert client.get("/api/formats", auth=("other", "s3cret")).status_code == 401
     assert client.get("/api/formats", auth=("me", "s3cret")).status_code == 200
     assert client.get("/api/formats", headers={"Authorization": "Bearer s3cret"}).status_code == 200
-    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health").json() == {"status": "healthy"}  # no library paths without login
+    assert "navidrome_libraries" in client.get("/api/health", auth=("me", "s3cret")).json()
     assert client.get("/").status_code == 401
 
 

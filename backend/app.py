@@ -662,8 +662,11 @@ async def get_available_formats():
     }
 
 @app.get("/api/health")
-async def health_check():
-    """Health check endpoint"""
+async def health_check(request: Request):
+    """Health check. Open without login (for Docker and uptime checks), so the
+    details (library paths) are only shown when no login is set up or to a logged-in caller."""
+    if config.AUTH_PASSWORD and not _credentials_ok(request.headers.get("authorization", "")):
+        return {"status": "healthy"}
     return {
         "status": "healthy",
         "default_metadata_provider": config.DEFAULT_METADATA_PROVIDER,

@@ -161,7 +161,7 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 
 | Method | Path | Notes |
 |--------|------|--------|
-| GET | `/api/health` | Status, `navidrome_path`, `navidrome_libraries`, etc. |
+| GET | `/api/health` | Status, `navidrome_path`, `navidrome_libraries`, etc. (only `status` without login when `AUTH_PASSWORD` is set) |
 | GET | `/api/metadata/providers` | Deezer / Spotify and whether Spotify is configured |
 | GET | `/api/navidrome/libraries` | `{ "libraries": [ { "path", "label" }, ... ] }` — roots from env |
 | GET | `/api/formats` | Audio format and quality defaults |
