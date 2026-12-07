@@ -36,7 +36,10 @@ class YouTubeService:
         fmt = (output_format or "").lower()
         if fmt == "flac" or (audio_quality or "").lower() == "lossless":
             return "0"
-        return audio_quality or config.AUDIO_QUALITY
+        # "original" (sent with m4a) or anything else that is not a bitrate
+        if not str(audio_quality or "").isdigit():
+            return config.AUDIO_QUALITY if str(config.AUDIO_QUALITY).isdigit() else "192"
+        return audio_quality
 
     @staticmethod
     def _ffmpeg_extract_preferredcodec(target_format: str) -> str:

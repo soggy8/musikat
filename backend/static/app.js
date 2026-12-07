@@ -220,8 +220,8 @@ let searchType = 'tracks';
 // Format and quality options (loaded on page init)
 let availableFormats = [];
 let availableQualities = [];
-let defaultFormat = 'mp3';
-let defaultQuality = '128';
+let defaultFormat = 'm4a';
+let defaultQuality = '192';
 
 // DOM elements for format/quality (will be set when DOM is ready)
 let audioFormatSelect;
@@ -245,8 +245,8 @@ async function loadFormatOptions() {
             const data = await response.json();
             availableFormats = data.formats || [];
             availableQualities = data.qualities || [];
-            defaultFormat = data.default_format || 'mp3';
-            defaultQuality = data.default_quality || '128';
+            defaultFormat = data.default_format || 'm4a';
+            defaultQuality = data.default_quality || '192';
             
             // Populate format dropdown
             audioFormatSelect.innerHTML = availableFormats.map(fmt => 
@@ -285,9 +285,13 @@ function updateQualityOptions(selectedFormat) {
     if (selectedFormat === 'flac') {
         // FLAC is lossless, only show lossless option
         audioQualitySelect.innerHTML = '<option value="lossless" selected>Lossless - No quality loss</option>';
+    } else if (selectedFormat === 'm4a') {
+        // M4A keeps the original stream, so there is no bitrate to pick
+        audioQualitySelect.innerHTML = '<option value="original" selected>Original - No re-encoding</option>';
     } else {
         // For lossy formats, show all quality options
-        const currentQuality = audioQualitySelect.value || defaultQuality;
+        const prev = audioQualitySelect.value;
+        const currentQuality = (prev && prev !== 'original' && prev !== 'lossless') ? prev : defaultQuality;
         audioQualitySelect.innerHTML = availableQualities
             .filter(qual => qual.value !== 'lossless') // Hide lossless for non-FLAC formats
             .map(qual => 

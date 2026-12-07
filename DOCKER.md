@@ -53,8 +53,8 @@ NAVIDROME_USERNAME=admin
 NAVIDROME_PASSWORD=your_password
 
 # Download Configuration
-OUTPUT_FORMAT=mp3
-AUDIO_QUALITY=128
+OUTPUT_FORMAT=m4a  # original YouTube audio, no re-encoding
+AUDIO_QUALITY=192  # kbps, used for mp3/opus/ogg
 
 # YouTube Configuration (optional)
 # Path to YouTube cookies file for bypassing bot detection

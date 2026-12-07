@@ -1143,19 +1143,19 @@ async def get_available_formats():
     """Get available audio formats and quality options"""
     return {
         "formats": [
-            {"value": "mp3", "label": "MP3", "description": "Compatible with most devices"},
-            {"value": "m4a", "label": "M4A/AAC", "description": "Better quality, smaller files"},
-            {"value": "opus", "label": "Opus", "description": "High quality, efficient compression"},
-            {"value": "ogg", "label": "OGG Vorbis", "description": "Open source format"},
-            {"value": "flac", "label": "FLAC", "description": "Lossless, larger files"}
+            {"value": "m4a", "label": "M4A/AAC", "description": "Original YouTube audio, no re-encoding (recommended)"},
+            {"value": "mp3", "label": "MP3", "description": "Re-encoded, plays everywhere"},
+            {"value": "opus", "label": "Opus", "description": "Re-encoded, efficient compression"},
+            {"value": "ogg", "label": "OGG Vorbis", "description": "Re-encoded, open format"},
+            {"value": "flac", "label": "FLAC", "description": "Much bigger files, no better than the lossy source"}
         ],
         "qualities": [
-            {"value": "96", "label": "96 kbps", "description": "Low quality, small files"},
-            {"value": "128", "label": "128 kbps", "description": "Standard quality (default)"},
-            {"value": "192", "label": "192 kbps", "description": "Good quality"},
-            {"value": "256", "label": "256 kbps", "description": "High quality"},
-            {"value": "320", "label": "320 kbps", "description": "Maximum quality"},
-            {"value": "lossless", "label": "Lossless", "description": "FLAC only - no quality loss"}
+            {"value": "96", "label": "96 kbps", "description": "Small files"},
+            {"value": "128", "label": "128 kbps", "description": "Standard"},
+            {"value": "192", "label": "192 kbps", "description": "Good (default)"},
+            {"value": "256", "label": "256 kbps", "description": "High"},
+            {"value": "320", "label": "320 kbps", "description": "Maximum"},
+            {"value": "lossless", "label": "Lossless", "description": "FLAC only"}
         ],
         "default_format": config.OUTPUT_FORMAT,
         "default_quality": config.AUDIO_QUALITY
