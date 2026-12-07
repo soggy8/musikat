@@ -34,6 +34,35 @@ from utils.job_store import (
 )
 
 ALLOWED_METADATA_PROVIDERS = frozenset({"deezer", "spotify"})
+# The format becomes a file extension and an ffmpeg codec, so only known values are allowed.
+ALLOWED_FORMATS = ("m4a", "mp3", "opus", "ogg", "flac")
+DEFAULT_FORMAT = config.OUTPUT_FORMAT.lower() if config.OUTPUT_FORMAT.lower() in ALLOWED_FORMATS else "m4a"
+
+
+def resolve_format(raw: Optional[str]) -> str:
+    fmt = (raw or DEFAULT_FORMAT).strip().lower()
+    if fmt not in ALLOWED_FORMATS:
+        raise HTTPException(status_code=400, detail=f"Unsupported format. Use one of: {', '.join(ALLOWED_FORMATS)}")
+    return fmt
+
+
+def resolve_quality(raw: Optional[str]) -> Optional[str]:
+    """A bitrate in kbps (32-320), "lossless", "original", or None for the default."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    q = str(raw).strip().lower()
+    if q in ("lossless", "original") or (q.isdigit() and 32 <= int(q) <= 320):
+        return q
+    raise HTTPException(status_code=400, detail="Unsupported quality. Use a bitrate from 32 to 320, or 'lossless'.")
+
+
+def _is_within(path: str, directory: str) -> bool:
+    """True if path is directory or inside it (after resolving symlinks and '..')."""
+    try:
+        Path(os.path.realpath(path)).relative_to(os.path.realpath(directory))
+        return True
+    except ValueError:
+        return False
 
 # Extra download attempts after the first failure (each failure waits before retrying).
 MAX_DOWNLOAD_RETRIES_CAP = 5
@@ -264,8 +293,7 @@ def download_and_process(
 
     navidrome_library_path: resolved absolute root when location is navidrome (must be allowlisted).
     """
-    # Use provided format/quality or fall back to config defaults
-    output_format = output_format or config.OUTPUT_FORMAT
+    output_format = output_format or DEFAULT_FORMAT
     audio_quality = audio_quality or config.AUDIO_QUALITY
     
     try:
@@ -622,7 +650,8 @@ async def download_track(request: DownloadRequest, background_tasks: BackgroundT
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)
 
-    output_format = request.format or config.OUTPUT_FORMAT
+    output_format = resolve_format(request.format)
+    quality = resolve_quality(request.quality)
     navidrome_path: Optional[str] = None
     if request.location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
@@ -652,7 +681,7 @@ async def download_track(request: DownloadRequest, background_tasks: BackgroundT
         request.location,
         request.video_id,
         output_format,
-        request.quality,
+        quality,
         provider,
         _clamp_download_retries(request.max_retries),
         navidrome_path,
@@ -739,10 +768,10 @@ def reverse_download_and_process(
         # Determine download path
         temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
         Path(temp_dir).mkdir(parents=True, exist_ok=True)
-        download_path = get_download_path(track_info, temp_dir, config.OUTPUT_FORMAT)
+        download_path = get_download_path(track_info, temp_dir, DEFAULT_FORMAT)
 
         upsert_job(job_id, status="processing", message="Downloading from YouTube...", stage="downloading", progress=40)
-        download_result = youtube_service.download_by_video_id(video_id, download_path)
+        download_result = youtube_service.download_by_video_id(video_id, download_path, DEFAULT_FORMAT)
         if not download_result.get('success'):
             upsert_job(job_id, status="error",
                        message=f"Download failed: {download_result.get('error', 'Unknown error')}", progress=0)
@@ -757,7 +786,7 @@ def reverse_download_and_process(
                        progress=90)
             try:
                 target_path = navidrome_service.get_target_path(
-                    track_info, config.OUTPUT_FORMAT, navidrome_library_path
+                    track_info, DEFAULT_FORMAT, navidrome_library_path
                 )
                 shutil.copy2(download_result['file_path'], target_path)
                 if os.path.exists(download_result['file_path']):
@@ -811,7 +840,7 @@ async def reverse_download(request: ReverseDownloadRequest, background_tasks: Ba
             request.spotify_track_id,
             provider,
             location,
-            config.OUTPUT_FORMAT,
+            DEFAULT_FORMAT,
             navidrome_library_path=navidrome_path,
         )
         if dup:
@@ -897,7 +926,8 @@ def _queue_track_batch(
     """
     location = location if location in ["local", "navidrome"] else "local"
     location_msg = "local downloads folder" if location == "local" else "Navidrome server"
-    output_format = output_format or config.OUTPUT_FORMAT
+    output_format = resolve_format(output_format)
+    quality = resolve_quality(quality)
     navidrome_path: Optional[str] = None
     if location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
@@ -1178,22 +1208,17 @@ async def download_file(track_id: str, filename: str = Query(...),
         raise HTTPException(status_code=400, detail="File not ready for download")
 
     file_path = job.get("file_path")
-    if not file_path or not os.path.exists(file_path):
+    temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
+    # Only staged browser downloads are served (and deleted afterwards). A Navidrome
+    # job's file_path points into the music library and must never be touched here.
+    if not file_path or not job.get("download_url") or not _is_within(file_path, temp_dir):
+        raise HTTPException(status_code=404, detail="File not found")
+    if not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="File not found")
 
-    # Decode URL-encoded filename for comparison
     decoded_filename = unquote(filename)
-    actual_filename = os.path.basename(file_path)
-
-    # Verify filename matches for security (compare decoded vs actual)
-    if actual_filename != decoded_filename:
-        raise HTTPException(status_code=400,
-                            detail=f"Invalid filename. Expected: {actual_filename}, Got: {decoded_filename}")
-
-    # Check if this is a temp file (for local downloads) - delete after serving
-    # Normalize paths for comparison
-    temp_dir_path = str(Path(config.DOWNLOAD_DIR) / "temp")
-    is_temp_file = temp_dir_path in file_path or "temp" in os.path.dirname(file_path)
+    if os.path.basename(file_path) != decoded_filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
 
     # Return file for browser to download (saves to user's Downloads folder)
     # Use RFC 5987 encoding for non-ASCII filenames in Content-Disposition header
@@ -1220,9 +1245,8 @@ async def download_file(track_id: str, filename: str = Query(...),
         }
     )
 
-    # Delete temp file after download completes (only for local downloads)
-    if is_temp_file:
-        background_tasks.add_task(cleanup_temp_file, file_path, track_id)
+    # Delete the staged file once the browser has had time to fetch it
+    background_tasks.add_task(cleanup_temp_file, file_path, track_id)
 
     return response
 
@@ -1255,6 +1279,7 @@ async def check_track_exists(
     provider: Optional[str] = Query(None),
     location: str = Query("local"),
     navidrome_library: Optional[str] = Query(None),
+    format: Optional[str] = Query(None),
 ):
     """Check if a track is already present (see below).
 
@@ -1273,7 +1298,7 @@ async def check_track_exists(
         if not track_info:
             return {"exists": False, "file_path": None}
 
-        ext = config.OUTPUT_FORMAT
+        ext = resolve_format(format)
         download_path = get_download_path(track_info, config.DOWNLOAD_DIR, ext)
         temp_path = get_download_path(
             track_info, os.path.join(config.DOWNLOAD_DIR, "temp"), ext
@@ -1303,6 +1328,8 @@ async def check_track_exists(
             return {"exists": True, "file_path": temp_path}
 
         return {"exists": False, "file_path": None}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error checking track: {str(e)}")
 
@@ -1326,7 +1353,7 @@ async def get_available_formats():
             {"value": "320", "label": "320 kbps", "description": "Maximum"},
             {"value": "lossless", "label": "Lossless", "description": "FLAC only"}
         ],
-        "default_format": config.OUTPUT_FORMAT,
+        "default_format": DEFAULT_FORMAT,
         "default_quality": config.AUDIO_QUALITY
     }
 

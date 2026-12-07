@@ -1,167 +1,89 @@
-import os
-import shutil
-import requests
-from typing import Dict, Optional
+import hashlib
+import secrets
 from pathlib import Path
-import sys
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from typing import Dict, Optional
+
+import requests
+
 import config
+from utils.file_handler import primary_album_artist, sanitize_filename
+
 
 class NavidromeService:
     def __init__(self):
         self.music_path = config.NAVIDROME_MUSIC_PATH
-        self.api_url = config.NAVIDROME_API_URL
+        self.api_url = (config.NAVIDROME_API_URL or "").rstrip("/")
         self.username = config.NAVIDROME_USERNAME
         self.password = config.NAVIDROME_PASSWORD
 
-    def _library_root(self, library_root: Optional[str]) -> Path:
-        return Path(library_root or self.music_path)
+    def _album_dir(self, track_info: Dict, library_root: Optional[str]) -> Path:
+        """<root>/<Album artist>/<Album>"""
+        root = Path(library_root or self.music_path)
+        artist = sanitize_filename(primary_album_artist(track_info), "Unknown Artist")
+        album = sanitize_filename(track_info.get("album"), "Unknown Album")
+        return root / artist / album
+
+    @staticmethod
+    def _stem(track_info: Dict) -> str:
+        return sanitize_filename(track_info.get("name"), "Unknown Title")
 
     def get_target_path(self, track_info: Dict, file_extension: str, library_root: Optional[str] = None) -> Path:
-        """Get the target path for a track under a configured Navidrome music root."""
-
-        # Ensure artist names are joined with semicolons
-        if 'artist' in track_info:
-            track_info['artist'] = track_info['artist'].replace(',', ';')
-            # Extract only the first artist
-            artist_name = track_info['artist'].split(';')[0].strip()
-        else:
-            artist_name = 'Unknown Artist'
-
-        if 'album_artist' in track_info:
-            track_info['album_artist'] = track_info['album_artist'].replace(',', ';')
-            # Extract only the first artist
-            artist_name = track_info['album_artist'].split(';')[0].strip()
-
-        # Create artist directory structure
-        artist_name = self._sanitize_path(artist_name)
-        album_name = self._sanitize_path(track_info.get('album', 'Unknown Album'))
-        
-        # Create directory: <root>/Artist/Album/
-        target_dir = self._library_root(library_root) / artist_name / album_name
+        """Free path for a track under a configured Navidrome music root (numbered if taken)."""
+        target_dir = self._album_dir(track_info, library_root)
         target_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Build filename
-        filename = self._sanitize_filename(f"{track_info['name']}.{file_extension}")
-        target_path = target_dir / filename
-        
-        # If file exists, add number suffix
-        if target_path.exists():
-            base_name = target_path.stem
-            counter = 1
-            while target_path.exists():
-                target_path = target_dir / f"{base_name} ({counter}).{file_extension}"
-                counter += 1
-        
+        ext = file_extension.lstrip(".")
+        stem = self._stem(track_info)
+        target_path = target_dir / f"{stem}.{ext}"
+        counter = 1
+        while target_path.exists():
+            target_path = target_dir / f"{stem} ({counter}).{ext}"
+            counter += 1
         return target_path
 
     def track_file_exists(self, track_info: Dict, file_extension: str, library_root: Optional[str] = None) -> bool:
         """True if a file for this track already exists under the given root (incl. numbered duplicates)."""
-        ti = dict(track_info)
-        if 'artist' in ti:
-            ti['artist'] = ti['artist'].replace(',', ';')
-            artist_name = ti['artist'].split(';')[0].strip()
-        else:
-            artist_name = 'Unknown Artist'
-
-        if 'album_artist' in ti:
-            ti['album_artist'] = ti['album_artist'].replace(',', ';')
-            artist_name = ti['album_artist'].split(';')[0].strip()
-
-        artist_name = self._sanitize_path(artist_name)
-        album_name = self._sanitize_path(ti.get('album', 'Unknown Album'))
-        target_dir = self._library_root(library_root) / artist_name / album_name
+        target_dir = self._album_dir(track_info, library_root)
         if not target_dir.is_dir():
             return False
-
-        stem = self._sanitize_filename(ti['name'])
-        ext = file_extension.lstrip('.')
-        p0 = target_dir / f"{stem}.{ext}"
-        if p0.is_file():
+        stem = self._stem(track_info)
+        ext = file_extension.lstrip(".")
+        if (target_dir / f"{stem}.{ext}").is_file():
             return True
-        for n in range(1, 100):
-            p = target_dir / f"{stem} ({n}).{ext}"
-            if p.is_file():
-                return True
-        return False
+        return any((target_dir / f"{stem} ({n}).{ext}").is_file() for n in range(1, 100))
 
     def finalize_track(self, file_path: str) -> Dict:
-        """Finalize track by triggering Navidrome scan"""
-        try:
-            # Trigger Navidrome scan to pick up the new file
-            self._trigger_scan()
-            
-            return {
-                'success': True,
-                'target_path': file_path,
-                'message': 'Track successfully added to Navidrome'
-            }
-        
-        except Exception as e:
-            print(f"Navidrome finalization error: {e}")
-            return {
-                'success': False,
-                'error': str(e)
-            }
-    
-    def upload_to_navidrome(self, file_path: str, track_info: Dict) -> Dict:
-        """Copy file to Navidrome music directory (legacy method, kept for compatibility)"""
-        try:
-            target_path = self.get_target_path(track_info, Path(file_path).suffix[1:])
-            shutil.copy2(file_path, target_path)
-            return self.finalize_track(str(target_path))
-        except Exception as e:
-            print(f"Navidrome upload error: {e}")
-            return {
-                'success': False,
-                'error': str(e)
-            }
-    
-    def _trigger_scan(self) -> bool:
-        """Trigger Navidrome library scan via Subsonic API"""
-        if not self.api_url or not self.username or not self.password:
-            print("Navidrome API credentials not configured, skipping scan trigger")
-            return False
-        
-        try:
-            # Subsonic API endpoint for starting scan
-            # Note: This requires admin credentials
-            import requests.auth
-            
-            auth = requests.auth.HTTPBasicAuth(self.username, self.password)
-            url = f"{self.api_url}/rest/startScan.view"
-            params = {
-                'u': self.username,
-                'p': self.password,
-                'v': '1.16.1',
-                'c': 'musikat',
-                'f': 'json'
-            }
-            
-            response = requests.get(url, params=params, auth=auth, timeout=10)
-            return response.status_code == 200
-        
-        except Exception as e:
-            print(f"Error triggering Navidrome scan: {e}")
-            return False
-    
-    def _sanitize_path(self, path: str) -> str:
-        """Remove invalid characters from path"""
-        import re
-        # Remove invalid characters
-        path = re.sub(r'[<>:"/\\|?*]', '', path)
-        # Replace multiple spaces with single space
-        path = re.sub(r'\s+', ' ', path)
-        # Trim
-        return path.strip()
-    
-    def _sanitize_filename(self, filename: str) -> str:
-        """Remove invalid characters from filename"""
-        import re
-        # Remove invalid characters
-        filename = re.sub(r'[<>:"/\\|?*]', '', filename)
-        # Replace multiple spaces with single space
-        filename = re.sub(r'\s+', ' ', filename)
-        # Trim
-        return filename.strip()
+        """Ask Navidrome to rescan so the new file shows up.
 
+        success is False only when a scan was attempted and failed; Navidrome also
+        picks up new files on its own scheduled scan / file watcher.
+        """
+        if not (self.api_url and self.username and self.password):
+            return {"success": True, "target_path": file_path, "scan": "not configured"}
+        error = self._trigger_scan()
+        if error:
+            return {"success": False, "target_path": file_path, "error": error}
+        return {"success": True, "target_path": file_path, "scan": "started"}
+
+    def _trigger_scan(self) -> Optional[str]:
+        """Start a library scan via the Subsonic API. Returns an error message, or None.
+
+        Uses token auth (md5(password + salt)) so the password is never sent in the URL.
+        """
+        salt = secrets.token_hex(8)
+        token = hashlib.md5((self.password + salt).encode("utf-8")).hexdigest()
+        params = {"u": self.username, "t": token, "s": salt, "v": "1.16.1", "c": "musikat", "f": "json"}
+        try:
+            response = requests.get(f"{self.api_url}/rest/startScan.view", params=params, timeout=10)
+        except requests.RequestException as e:
+            return f"Navidrome not reachable at {self.api_url}: {e}"
+        if response.status_code != 200:
+            return f"Navidrome scan request failed (HTTP {response.status_code})"
+        try:
+            body = response.json().get("subsonic-response", {})
+        except ValueError:
+            return "Navidrome returned an unexpected response"
+        if body.get("status") != "ok":
+            err = body.get("error") or {}
+            # Code 50: user is not an admin; 40: wrong username or password
+            return f"Navidrome refused the scan: {err.get('message') or 'unknown error'}"
+        return None

@@ -1,9 +1,27 @@
 const METADATA_PROVIDER_STORAGE = 'musikat_metadata_provider';
 
+// Safe for element text and for quoted attribute values.
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text == null ? '' : text;
-    return div.innerHTML;
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Only http(s) URLs may go into src/href (blocks javascript: and similar).
+function safeUrl(url, fallback = '') {
+    const u = String(url || '');
+    return /^https?:\/\//i.test(u) ? escapeHtml(u) : fallback;
+}
+
+// Grey square shown when a cover is missing (via.placeholder.com no longer exists).
+const PLACEHOLDER_ART = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="#2a2a2a"/></svg>');
+
+function artUrl(url) {
+    return safeUrl(url, PLACEHOLDER_ART);
 }
 
 function getMetadataProvider() {
@@ -26,7 +44,7 @@ async function initMetadataProvider() {
         el.innerHTML = (data.providers || []).map((p) => {
             const disabled = p.id === 'spotify' && !p.configured;
             const label = p.label || p.id;
-            return `<option value="${p.id}" ${disabled ? 'disabled' : ''}>${escapeHtml(label)}${disabled ? ' (not configured)' : ''}</option>`;
+            return `<option value="${escapeHtml(p.id)}" ${disabled ? 'disabled' : ''}>${escapeHtml(label)}${disabled ? ' (not configured)' : ''}</option>`;
         }).join('');
         const pick = saved && [...el.options].some((o) => o.value === saved && !o.disabled) ? saved : def;
         el.value = [...el.options].some((o) => o.value === pick && !o.disabled) ? pick : 'deezer';
@@ -137,7 +155,9 @@ function navidromeLibraryField(place) {
 
 function buildTrackExistsUrl(trackId) {
     const place = getDownloadLocationPlace();
-    let url = `api/track/${encodeURIComponent(trackId)}/exists?provider=${encodeURIComponent(getMetadataProvider())}&location=${encodeURIComponent(place.location)}`;
+    const formatSelect = document.getElementById('audioFormat');
+    const format = (formatSelect && formatSelect.value) || defaultFormat;
+    let url = `api/track/${encodeURIComponent(trackId)}/exists?provider=${encodeURIComponent(getMetadataProvider())}&location=${encodeURIComponent(place.location)}&format=${encodeURIComponent(format)}`;
     if (place.location === 'navidrome' && place.navidromeLibrary) {
         url += `&navidrome_library=${encodeURIComponent(place.navidromeLibrary)}`;
     }
@@ -187,7 +207,7 @@ async function loadDownloadLocations() {
                     const v = `navidrome:${encodeURIComponent(p)}`;
                     const label = (lib && lib.label) || p || 'Library';
                     opts.push(
-                        `<option value="${v.replace(/"/g, '&quot;')}">${escapeHtml(label)} — ${escapeHtml(p)}</option>`,
+                        `<option value="${escapeHtml(v)}">${escapeHtml(label)} — ${escapeHtml(p)}</option>`,
                     );
                 });
             } catch (parseErr) {
@@ -542,9 +562,9 @@ function showReverseResults(data) {
     ytInfoDiv.innerHTML = `
         <div><strong>YouTube title:</strong> ${ytTitle}</div>
         <div><strong>Channel:</strong> ${ytUploader}</div>
-        <div><strong>URL:</strong> <a href="${ytUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(ytUrl)}</a></div>
+        <div><strong>URL:</strong> <a href="${safeUrl(ytUrl, '#')}" target="_blank" rel="noopener noreferrer">${escapeHtml(ytUrl)}</a></div>
         <div><strong>Search query:</strong> ${escapeHtml(data?.query || '')}</div>
-        ${ytThumb ? `<div style="margin-top:10px;"><img src="${ytThumb}" alt="thumbnail" style="max-width:180px;border-radius:10px;border:1px solid var(--border-color);"/></div>` : ''}
+        ${ytThumb ? `<div style="margin-top:10px;"><img src="${safeUrl(ytThumb)}" alt="thumbnail" style="max-width:180px;border-radius:10px;border:1px solid var(--border-color);"/></div>` : ''}
     `;
 
     const candidates = data?.spotify_candidates || [];
@@ -553,14 +573,14 @@ function showReverseResults(data) {
     } else {
         spList.innerHTML = candidates.map(track => `
             <div class="track-card">
-                <img src="${track.album_art || 'https://via.placeholder.com/80?text=No+Image'}" alt="${escapeHtml(track.album)}" class="track-art" />
+                <img src="${artUrl(track.album_art)}" alt="${escapeHtml(track.album)}" class="track-art" />
                 <div class="track-info">
                     <div class="track-name">${escapeHtml(track.name)}</div>
                     <div class="track-artist">${escapeHtml(track.artist)}</div>
                     <div class="track-album">${escapeHtml(track.album)} • ${formatDuration(track.duration_ms)}</div>
                 </div>
                 <div class="track-actions">
-                    <button class="btn btn-download" data-spotify-track-id="${track.id}">Select</button>
+                    <button class="btn btn-download" data-spotify-track-id="${escapeHtml(track.id)}">Select</button>
                 </div>
             </div>
         `).join('');
@@ -729,13 +749,13 @@ async function displayTracks(tracks) {
 }
 
 function createTrackCard(track, isDownloaded = false) {
-    const albumArt = track.album_art || 'https://via.placeholder.com/80?text=No+Image';
+    const albumArt = artUrl(track.album_art);
     const duration = formatDuration(track.duration_ms);
     const isDownloading = activeDownloads.has(track.id);
     
     return `
         <div class="track-card">
-            <img src="${albumArt}" alt="${track.album}" class="track-art" />
+            <img src="${albumArt}" alt="${escapeHtml(track.album)}" class="track-art" />
             <div class="track-info">
                 <div class="track-name">${escapeHtml(track.name)}</div>
                 <div class="track-artist">${escapeHtml(track.artist)}</div>
@@ -746,7 +766,7 @@ function createTrackCard(track, isDownloaded = false) {
                     <span class="downloaded-badge">✓ Downloaded</span>
                 ` : `
                     <button 
-                        id="download-${track.id}" 
+                        id="download-${escapeHtml(track.id)}" 
                         class="btn btn-download"
                         ${isDownloading ? 'disabled' : ''}
                     >
@@ -900,13 +920,13 @@ function showCandidateModal(track, candidates, location) {
     
     // Show candidates
     candidatesList.innerHTML = candidates.map((candidate) => `
-        <div class="candidate-card" data-video-id="${candidate.video_id}">
+        <div class="candidate-card" data-video-id="${escapeHtml(candidate.video_id)}">
             <div class="candidate-info">
                 <div class="candidate-title-row">
                     <div class="candidate-title">${escapeHtml(candidate.title)}</div>
                     <a
                         class="candidate-external"
-                        href="${getYouTubeUrl(candidate.video_id, candidate.source)}"
+                        href="${escapeHtml(getYouTubeUrl(candidate.video_id, candidate.source))}"
                         target="_blank"
                         rel="noopener noreferrer"
                         title="Open on YouTube"
@@ -919,7 +939,7 @@ function showCandidateModal(track, candidates, location) {
                     <span class="candidate-score ${getScoreClass(candidate.score)}">${Math.round(candidate.score * 100)}% match</span>
                 </div>
             </div>
-            <button class="btn btn-download candidate-select" data-video-id="${candidate.video_id}">
+            <button class="btn btn-download candidate-select" data-video-id="${escapeHtml(candidate.video_id)}">
                 Select
             </button>
         </div>
@@ -1040,6 +1060,9 @@ function pollDownloadStatus(trackId, track) {
     pollDownloadActiveForTrack.add(trackId);
 
     const POLL_MS = 2000;
+    // A server restart or a dropped connection should not abandon a running download
+    const MAX_CONSECUTIVE_FAILURES = 5;
+    let failures = 0;
     let stopped = false;
 
     const finishPoll = () => {
@@ -1061,9 +1084,15 @@ function pollDownloadStatus(trackId, track) {
             const response = await fetch(resolveAppUrl(`api/download/status/${encodeURIComponent(trackId)}`));
 
             if (!response.ok) {
-                finishError('Failed to check status');
+                // 404: the job is gone (e.g. cleared by a server restart); retrying won't help
+                if (response.status === 404 || ++failures >= MAX_CONSECUTIVE_FAILURES) {
+                    finishError('Failed to check status');
+                } else {
+                    setTimeout(tick, POLL_MS * failures);
+                }
                 return;
             }
+            failures = 0;
 
             const status = await response.json();
             status.track = track;
@@ -1107,7 +1136,11 @@ function pollDownloadStatus(trackId, track) {
             updateQueueCount();
             setTimeout(tick, POLL_MS);
         } catch (err) {
-            finishError(`Error: ${err.message}`);
+            if (++failures >= MAX_CONSECUTIVE_FAILURES) {
+                finishError(`Error: ${err.message}`);
+            } else {
+                setTimeout(tick, POLL_MS * failures);
+            }
         }
     };
 
@@ -1131,11 +1164,11 @@ function addStatusItem(trackId, track, status, message, progress = 0) {
         </div>
     `;
     
-    const albumArt = track.album_art || 'https://via.placeholder.com/50?text=No+Image';
+    const albumArt = artUrl(track.album_art);
     
     statusItem.innerHTML = `
         <div class="status-item-header">
-            <img src="${albumArt}" alt="${track.album}" class="status-art" />
+            <img src="${albumArt}" alt="${escapeHtml(track.album)}" class="status-art" />
             <div class="status-item-info">
                 <h3>${escapeHtml(track.name)}</h3>
                 <p class="status-artist">${escapeHtml(track.artist)}</p>
@@ -1313,11 +1346,11 @@ function displayAlbums(albums) {
 }
 
 function createAlbumCard(album) {
-    const albumArt = album.album_art || 'https://via.placeholder.com/120?text=No+Image';
+    const albumArt = artUrl(album.album_art);
     const year = album.release_date ? album.release_date.split('-')[0] : '';
     
     return `
-        <div class="album-card" id="album-${album.id}">
+        <div class="album-card" id="album-${escapeHtml(album.id)}">
             <img src="${albumArt}" alt="${escapeHtml(album.name)}" class="album-art" />
             <div class="album-info">
                 <div class="album-name">${escapeHtml(album.name)}</div>
@@ -1355,13 +1388,13 @@ function renderCollectionModal(data) {
 
     title.textContent = data.name;
 
-    const art = data.album_art || 'https://via.placeholder.com/150?text=No+Image';
+    const art = artUrl(data.album_art);
     const year = data.release_date ? data.release_date.split('-')[0] : '';
     const byline = isPlaylist ? (data.artist ? `Playlist by ${data.artist}` : 'Playlist') : data.artist;
 
     details.innerHTML = `
         <div class="album-header">
-            <img src="${escapeHtml(art)}" alt="${escapeHtml(data.name)}" class="album-detail-art" />
+            <img src="${art}" alt="${escapeHtml(data.name)}" class="album-detail-art" />
             <div class="album-header-info">
                 <h3>${escapeHtml(data.name)}</h3>
                 <p class="album-header-artist">${escapeHtml(byline)}</p>
