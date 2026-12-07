@@ -719,9 +719,11 @@ async function displayTracks(tracks) {
         return;
     }
     
-    // Check which tracks are already downloaded
+    // Check which tracks are already in the Navidrome library. Browser downloads are
+    // on the user's computer, which the server can't see, so skip the requests.
     const downloadedTracks = new Set();
-    const checkPromises = tracks.map(async (track) => {
+    const checkTargets = getDownloadLocationPlace().location === 'navidrome' ? tracks : [];
+    const checkPromises = checkTargets.map(async (track) => {
         try {
             const response = await fetch(buildTrackExistsUrl(track.id));
             if (response.ok) {
@@ -884,6 +886,7 @@ async function downloadTrack(track, selectedVideoId = null) {
         pendingRetryByTrackId.delete(trackId);
         updateDownloadButton(trackId, false);
         activeDownloads.delete(trackId);
+        removeStatusItem(trackId);  // never started, so it must not sit in the queue as "queued"
         showError(err.message || String(err));
     }
 }
