@@ -381,7 +381,7 @@ def reverse_download(request: ReverseDownloadRequest):
 
     # Stable across restarts (Python's hash() is randomized per process)
     key = "|".join((request.youtube_url.strip(), request.spotify_track_id or "", location, provider))
-    job_id = "yt-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+    job_id = "yt-" + hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
     existing = get_job(job_id)
     if existing and existing.get("status") in ("queued", "processing"):
         raise HTTPException(status_code=409, detail="This download is already in progress.")

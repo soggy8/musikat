@@ -70,7 +70,8 @@ class NavidromeService:
         Uses token auth (md5(password + salt)) so the password is never sent in the URL.
         """
         salt = secrets.token_hex(8)
-        token = hashlib.md5((self.password + salt).encode("utf-8")).hexdigest()
+        # MD5 is what the Subsonic protocol requires; marked so FIPS-mode Python allows it
+        token = hashlib.md5((self.password + salt).encode("utf-8"), usedforsecurity=False).hexdigest()
         params = {"u": self.username, "t": token, "s": salt, "v": "1.16.1", "c": "musikat", "f": "json"}
         try:
             response = requests.get(f"{self.api_url}/rest/startScan.view", params=params, timeout=10)
