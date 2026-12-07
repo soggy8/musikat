@@ -1,4 +1,6 @@
 import spotipy
+from spotipy.cache_handler import MemoryCacheHandler
+from spotipy.exceptions import SpotifyException
 from spotipy.oauth2 import SpotifyClientCredentials
 from typing import List, Dict, Optional
 import sys
@@ -7,6 +9,7 @@ import time
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
+from services.errors import CatalogUnavailable, NotFound
 
 # Since February 2026, Spotify rejects search requests from Development Mode apps
 # with limit > 10 ("Invalid limit"). Larger result sets must be paged with offset.
@@ -28,6 +31,9 @@ class SpotifyService:
             client_id=config.SPOTIFY_CLIENT_ID,
             client_secret=config.SPOTIFY_CLIENT_SECRET,
             requests_timeout=15,
+            # Keep the access token in memory; the default writes a .cache file into
+            # whatever directory the server runs in (and fails in a read-only one).
+            cache_handler=MemoryCacheHandler(),
         )
         self.client = spotipy.Spotify(
             client_credentials_manager=client_credentials_manager,
@@ -36,6 +42,21 @@ class SpotifyService:
         )
 
     def _call(self, func, *args, **kwargs):
+        """Call a Spotify API function. Raises NotFound for unknown ids and
+        CatalogUnavailable (with Spotify's reason) when Spotify refuses or is down."""
+        try:
+            return self._call_retrying(func, *args, **kwargs)
+        except SpotifyException as e:
+            if e.http_status in (400, 404):  # 400: malformed id
+                raise NotFound(str(e)) from e
+            reason = (e.msg or "").split(":", 2)[-1].strip() or f"HTTP {e.http_status}"
+            raise CatalogUnavailable(f"Spotify refused the request: {reason}") from e
+        except (NotFound, CatalogUnavailable):
+            raise
+        except Exception as e:
+            raise CatalogUnavailable(f"Spotify is not reachable: {type(e).__name__}") from e
+
+    def _call_retrying(self, func, *args, **kwargs):
         """Call a Spotify API function, reinitializing the client on connection/timeout errors."""
         try:
             return func(*args, **kwargs)
@@ -97,9 +118,8 @@ class SpotifyService:
                     "release_date": item["album"].get("release_date", ""),
                 })
             return tracks
-        except Exception as e:
-            print(f"Spotify search error: {e}")
-            raise
+        except NotFound:  # Spotify answers a malformed query with 400
+            return []
 
     def get_track_details(self, track_id: str) -> Optional[Dict]:
         try:
@@ -123,7 +143,11 @@ class SpotifyService:
                 "album_art": track["album"]["images"][0]["url"] if track["album"]["images"] else None,
                 "release_date": track["album"].get("release_date", ""),
             }
-        except Exception as e:
+        except NotFound:
+            return None
+        except CatalogUnavailable:
+            raise
+        except Exception as e:  # unexpected data
             print(f"Error fetching track details: {e}")
             return None
 
@@ -143,9 +167,8 @@ class SpotifyService:
                     "external_url": item["external_urls"]["spotify"],
                 })
             return albums
-        except Exception as e:
-            print(f"Spotify album search error: {e}")
-            raise
+        except NotFound:  # Spotify answers a malformed query with 400
+            return []
 
     def get_album_details(self, album_id: str) -> Optional[Dict]:
         try:
@@ -189,7 +212,11 @@ class SpotifyService:
                 "external_url": album["external_urls"]["spotify"],
                 "tracks": tracks,
             }
-        except Exception as e:
+        except NotFound:
+            return None
+        except CatalogUnavailable:
+            raise
+        except Exception as e:  # unexpected data
             print(f"Error fetching album details: {e}")
             return None
 
@@ -240,7 +267,11 @@ class SpotifyService:
                 "external_url": (pl.get("external_urls") or {}).get("spotify", ""),
                 "tracks": tracks,
             }
-        except Exception as e:
+        except NotFound:
+            return None
+        except CatalogUnavailable:
+            raise
+        except Exception as e:  # unexpected data
             print(f"Error fetching Spotify playlist: {e}")
             return None
 
@@ -248,6 +279,6 @@ class SpotifyService:
         """Exact catalog track for an ISRC, or None."""
         try:
             items = self._search_items(f"isrc:{isrc}", "track", 1)
-        except Exception:
+        except NotFound:
             return None
         return {"id": items[0]["id"]} if items else None

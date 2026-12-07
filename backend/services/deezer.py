@@ -5,6 +5,8 @@ from typing import Dict, List, Optional
 
 import requests
 
+from services.errors import CatalogUnavailable, NotFound
+
 BASE = "https://api.deezer.com"
 # Deezer allows about 50 requests per 5 seconds and answers "Quota limit exceeded"
 # (error code 4, HTTP 200) beyond that.
@@ -13,29 +15,50 @@ MAX_ATTEMPTS = 4
 
 
 def _request_json(url: str, params: Optional[dict] = None) -> dict:
-    """GET a Deezer API URL, waiting and retrying when rate limited or briefly down."""
+    """GET a Deezer API URL, waiting and retrying when rate limited or briefly down.
+
+    Raises NotFound when Deezer has no such item (or the id is malformed) and
+    CatalogUnavailable when Deezer can't be reached or keeps refusing.
+    """
     for attempt in range(MAX_ATTEMPTS):
         last = attempt == MAX_ATTEMPTS - 1
         try:
             r = requests.get(url, params=params or {}, timeout=15)
-        except (requests.ConnectionError, requests.Timeout):
+        except (requests.ConnectionError, requests.Timeout) as e:
             if last:
-                raise
+                raise CatalogUnavailable("Deezer is not reachable (connection failed or timed out)") from e
             time.sleep(1 + attempt)
             continue
         if (r.status_code == 429 or r.status_code >= 500) and not last:
             time.sleep(2 + attempt * 2)
             continue
-        r.raise_for_status()
-        data = r.json()
+        if r.status_code == 404:
+            raise NotFound(url)
+        if r.status_code != 200:
+            raise CatalogUnavailable(f"Deezer answered HTTP {r.status_code}")
+        try:
+            data = r.json()
+        except ValueError as e:
+            raise CatalogUnavailable("Deezer sent an unexpected response") from e
         if isinstance(data, dict) and data.get("error"):
             err = data["error"]
-            if err.get("code") == QUOTA_ERROR_CODE and not last:
-                time.sleep(2 + attempt * 2)
-                continue
-            raise RuntimeError(err.get("message", str(err)))
+            if err.get("code") == QUOTA_ERROR_CODE:
+                if not last:
+                    time.sleep(2 + attempt * 2)
+                    continue
+                raise CatalogUnavailable("Deezer's request limit was reached; try again in a minute")
+            # 800 "no data", 600 "invalid query" (malformed id) and the like
+            raise NotFound(err.get("message", str(err)))
         return data
-    raise RuntimeError("Deezer request failed")
+    raise CatalogUnavailable("Deezer request failed")
+
+
+def _search(path: str, query: str, limit: int) -> List[dict]:
+    try:
+        data = _get(path, {"q": query, "limit": max(1, min(int(limit), 100))})
+    except NotFound:  # Deezer answers odd queries with "invalid query"
+        return []
+    return data.get("data") or []
 
 
 def _get(path: str, params: Optional[dict] = None) -> dict:
@@ -122,16 +145,12 @@ def _get_all_pages(path: str, cap: int = 2000) -> List[Dict]:
 
 class DeezerService:
     def search_tracks(self, query: str, limit: int = 20) -> List[Dict]:
-        limit = max(1, min(int(limit), 100))
-        data = _get("/search/track", {"q": query, "limit": limit})
-        items = data.get("data") or []
-        return [_track_from_api(t) for t in items]
+        return [_track_from_api(t) for t in _search("/search/track", query, limit)]
 
     def get_track_details(self, track_id: str) -> Optional[Dict]:
         try:
             t = _get(f"/track/{track_id}")
-        except Exception as e:
-            print(f"Deezer track lookup error: {e}")
+        except NotFound:
             return None
         if not t or not t.get("id"):
             return None
@@ -165,9 +184,7 @@ class DeezerService:
         return out
 
     def search_albums(self, query: str, limit: int = 20) -> List[Dict]:
-        limit = max(1, min(int(limit), 100))
-        data = _get("/search/album", {"q": query, "limit": limit})
-        items = data.get("data") or []
+        items = _search("/search/album", query, limit)
         albums = []
         for a in items:
             artist = a.get("artist") or {}
@@ -188,8 +205,7 @@ class DeezerService:
     def get_album_details(self, album_id: str) -> Optional[Dict]:
         try:
             album = _get_album(album_id)
-        except Exception as e:
-            print(f"Deezer album lookup error: {e}")
+        except NotFound:
             return None
         if not album or not album.get("id"):
             return None
@@ -208,7 +224,9 @@ class DeezerService:
                 full = _get_album_tracks(album_id)
                 if len(full) >= len(tracks):
                     tracks = full
-            except Exception as e:
+            except NotFound as e:
+                # A failed lookup (CatalogUnavailable) is raised instead: falling back
+                # would quietly download only the first 25 tracks.
                 print(f"Deezer album tracks lookup error: {e}")
 
         for i, tr in enumerate(tracks, start=1):
@@ -234,14 +252,13 @@ class DeezerService:
     def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
         try:
             pl = _get(f"/playlist/{playlist_id}")
-        except Exception as e:
-            print(f"Deezer playlist lookup error: {e}")
+        except NotFound:
             return None
         if not pl or not pl.get("id"):
             return None
         try:
             raw = _get_all_pages(f"/playlist/{playlist_id}/tracks")
-        except Exception as e:
+        except NotFound as e:
             print(f"Deezer playlist tracks lookup error: {e}")
             raw = (pl.get("tracks") or {}).get("data") or []
         # Tracks removed from Deezer stay in playlists with readable=false
@@ -261,6 +278,6 @@ class DeezerService:
         """Exact catalog track for an ISRC, or None."""
         try:
             t = _get(f"/track/isrc:{isrc}")
-        except Exception:
+        except NotFound:
             return None
         return _track_from_api(t) if t and t.get("id") else None

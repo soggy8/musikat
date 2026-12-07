@@ -39,7 +39,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 **Manual:** Python 3.10+ (3.11+ recommended), **FFmpeg** and **[Deno](https://deno.com)** on `PATH`, optional Navidrome instance  
 
-**Spotify** in the UI requires `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `backend/.env`.
+**Spotify** in the UI requires `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `backend/.env`. If Spotify errors say *"Active premium subscription required for the owner of the app"*, the Spotify account that owns the developer app needs Premium; Deezer works without any account.
 
 ## Installation
 

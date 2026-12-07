@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -38,6 +38,7 @@ from models import (  # noqa: E402
     SearchRequest,
     TrackResponse,
 )
+from services.errors import CatalogUnavailable  # noqa: E402
 from services.clients import (  # noqa: E402
     deezer_service,
     metadata_service_for,
@@ -107,6 +108,12 @@ templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 
 
 start_navidrome_library_sync_background(deezer_service, spotify_service)
+
+
+@app.exception_handler(CatalogUnavailable)
+async def catalog_unavailable(request: Request, exc: CatalogUnavailable):
+    """Deezer/Spotify refused or is down: say so, instead of "not found"."""
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -183,6 +190,8 @@ def search_tracks(request: SearchRequest):
     svc = get_metadata_service(provider)
     try:
         return svc.search_tracks(request.query, request.limit or 20)
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}") from e
 
@@ -212,6 +221,8 @@ def reverse_lookup_youtube(request: ReverseLookupRequest):
         }
     except HTTPException:
         raise
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Reverse lookup failed: {str(e)}") from e
 
@@ -225,6 +236,8 @@ def search_tracks_top(request: SearchRequest):
         limit = request.limit or 5
         limit = max(1, min(int(limit), 10))
         return svc.search_tracks(request.query, limit=limit)
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}") from e
 
@@ -236,6 +249,8 @@ def search_albums(request: SearchRequest):
     svc = get_metadata_service(provider)
     try:
         return svc.search_albums(request.query, request.limit or 20)
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Album search failed: {str(e)}") from e
 
@@ -252,6 +267,8 @@ def get_album(album_id: str, provider: Optional[str] = Query(None)):
         return album
     except HTTPException:
         raise
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching album: {str(e)}") from e
 
@@ -267,6 +284,8 @@ def get_track(track_id: str, provider: Optional[str] = Query(None)):
             raise HTTPException(status_code=404, detail="Track not found")
         return track
     except HTTPException:
+        raise
+    except CatalogUnavailable:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching track: {str(e)}") from e
@@ -528,6 +547,8 @@ def get_youtube_candidates(track_id: str, provider: Optional[str] = Query(None))
         }
     except HTTPException:
         raise
+    except CatalogUnavailable:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error searching YouTube: {str(e)}") from e
 
@@ -633,6 +654,8 @@ def check_track_exists(
         exists = any(navidrome_service.track_file_exists(track_info, ext, root) for root in roots)
         return {"exists": exists, "file_path": None}
     except HTTPException:
+        raise
+    except CatalogUnavailable:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error checking track: {str(e)}") from e

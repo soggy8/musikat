@@ -19,6 +19,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 import config
+from services.errors import CatalogUnavailable
 from services.clients import metadata_service, metadata_service_for, navidrome_service, youtube_service
 from utils.file_handler import get_download_path, sanitize_filename
 from utils.job_store import get_job, record_completed_download, upsert_job
@@ -271,6 +272,8 @@ def download_and_process(
         )
         _deliver(track_id, download_result['file_path'], track_info, location, navidrome_library_path,
                  note=note, record=(track_id, metadata_provider))
+    except CatalogUnavailable as e:
+        _fail(track_id, str(e))
     except Exception as e:
         traceback.print_exc()
         _fail(track_id, f"Error: {e}")
@@ -349,6 +352,8 @@ def reverse_download_and_process(
         metadata_service.apply_metadata(download_result['file_path'], track_info)
         _deliver(job_id, download_result['file_path'], track_info, location, navidrome_library_path,
                  record=(track_id, metadata_provider) if track_id else None)
+    except CatalogUnavailable as e:
+        _fail(job_id, str(e))
     except Exception as e:
         traceback.print_exc()
         _fail(job_id, f"Error: {e}")
