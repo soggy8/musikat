@@ -1,57 +1,53 @@
+# Patterns match from the repository root only; "**/" makes them apply in
+# every folder (backend/venv and backend/downloads used to end up in the image).
+
 # Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
-.venv
-*.egg-info/
-dist/
-build/
-.pytest_cache/
+**/__pycache__/
+**/*.py[cod]
+**/*.so
+**/venv/
+**/.venv/
+**/env/
+**/ENV/
+**/*.egg-info/
+**/dist/
+**/build/
+**/.pytest_cache/
+**/.ruff_cache/
 
-# Downloads (will be mounted as volume)
-downloads/
-*.mp3
-*.m4a
-*.webm
-*.flac
+# Downloads, job history and audio (mounted as volumes at run time)
+**/downloads/
+**/*.mp3
+**/*.m4a
+**/*.webm
+**/*.flac
+**/*.opus
+**/*.ogg
 
-# Environment files (will be mounted separately)
-.env
-backend/.env
+# Secrets and settings (passed in at run time)
+**/.env
+**/.cache
+**/cookies*.txt
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
+# IDE / OS / logs
+**/.vscode/
+**/.idea/
+**/*.swp
+**/*.swo
+**/*~
+**/.DS_Store
+**/Thumbs.db
+**/*.log
 
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-
-# Git
+# Not needed in the image
 .git/
-.gitignore
-
-# Documentation
-*.md
+.github/
+images/
+backend/tests/
+backend/scripts/
+**/*.md
 !README.md
-
-# Cache
-.cache/
-backend/.cache
-
-# Docker
 docker-compose.yml
 Dockerfile
 .dockerignore
-
+.gitignore
