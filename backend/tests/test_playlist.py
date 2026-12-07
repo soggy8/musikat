@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app as app_module
+import downloads
 
 PLAYLIST = {
     "id": "77",
@@ -47,7 +48,7 @@ def test_parse_catalog_url_rejects(url):
 def client(monkeypatch):
     monkeypatch.setattr(app_module.deezer_service, "get_playlist_details", lambda pid: dict(PLAYLIST) if pid == "77" else None)
     queued = []
-    monkeypatch.setattr(app_module, "_submit_download", lambda fn, *a: queued.append(a))
+    monkeypatch.setattr(downloads, "submit_download", lambda fn, *a: queued.append(a))
     c = TestClient(app_module.app)
     c.queued = queued
     return c

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import app as app_module
+from services import clients
 from utils.job_store import get_job, has_completed_download
 
 TRACK = {"id": "p1", "name": "Song", "artist": "Band", "artists": ["Band"], "album": "Album",
@@ -18,8 +19,8 @@ TRACK = {"id": "p1", "name": "Song", "artist": "Band", "artists": ["Band"], "alb
 def library(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module.config, "NAVIDROME_MUSIC_PATHS_LIST", [str(tmp_path)])
     monkeypatch.setattr(app_module.deezer_service, "get_track_details", lambda tid: dict(TRACK, id=tid))
-    monkeypatch.setattr(app_module.metadata_service, "apply_metadata", lambda *a: True)
-    monkeypatch.setattr(app_module.navidrome_service, "finalize_track", lambda p: {"success": True})
+    monkeypatch.setattr(clients.metadata_service, "apply_metadata", lambda *a: True)
+    monkeypatch.setattr(clients.navidrome_service, "finalize_track", lambda p: {"success": True})
     return tmp_path
 
 

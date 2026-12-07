@@ -1,0 +1,142 @@
+"""Checks for values that arrive in requests. Each raises HTTPException(400) on bad input.
+
+Formats become file extensions and ffmpeg codecs, library paths become write
+locations, and URLs are fetched by yt-dlp, so all of them are allow-listed here.
+"""
+
+import os
+import re
+from pathlib import Path
+from typing import Dict, Optional
+from urllib.parse import urlparse
+
+import requests
+from fastapi import HTTPException
+
+import config
+
+ALLOWED_METADATA_PROVIDERS = frozenset({"deezer", "spotify"})
+
+
+# The format becomes a file extension and an ffmpeg codec, so only known values are allowed.
+ALLOWED_FORMATS = ("m4a", "mp3", "opus", "ogg", "flac")
+
+
+DEFAULT_FORMAT = config.OUTPUT_FORMAT.lower() if config.OUTPUT_FORMAT.lower() in ALLOWED_FORMATS else "m4a"
+
+
+def resolve_format(raw: Optional[str]) -> str:
+    fmt = (raw or DEFAULT_FORMAT).strip().lower()
+    if fmt not in ALLOWED_FORMATS:
+        raise HTTPException(status_code=400, detail=f"Unsupported format. Use one of: {', '.join(ALLOWED_FORMATS)}")
+    return fmt
+
+
+def resolve_quality(raw: Optional[str]) -> Optional[str]:
+    """A bitrate in kbps (32-320), "lossless", "original", or None for the default."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    q = str(raw).strip().lower()
+    if q in ("lossless", "original") or (q.isdigit() and 32 <= int(q) <= 320):
+        return q
+    raise HTTPException(status_code=400, detail="Unsupported quality. Use a bitrate from 32 to 320, or 'lossless'.")
+
+
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def require_youtube_url(url: str) -> str:
+    """yt-dlp downloads from 1000+ sites; only let YouTube links (or bare video ids) through."""
+    url = (url or "").strip()
+    if VIDEO_ID_RE.match(url):
+        return url
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in YOUTUBE_HOSTS:
+        raise HTTPException(status_code=400, detail="Only YouTube and YouTube Music links are supported.")
+    return url
+
+
+def is_within(path: str, directory: str) -> bool:
+    """True if path is directory or inside it (after resolving symlinks and '..')."""
+    try:
+        Path(os.path.realpath(path)).relative_to(os.path.realpath(directory))
+        return True
+    except ValueError:
+        return False
+
+
+# Extra download attempts after the first failure (each failure waits before retrying).
+MAX_DOWNLOAD_RETRIES_CAP = 5
+
+
+def clamp_download_retries(n: Optional[int]) -> int:
+    try:
+        v = int(n) if n is not None else 0
+    except (TypeError, ValueError):
+        v = 0
+    return max(0, min(v, MAX_DOWNLOAD_RETRIES_CAP))
+
+
+def resolve_metadata_provider(raw: Optional[str]) -> str:
+    p = (raw or config.DEFAULT_METADATA_PROVIDER or "deezer").lower().strip()
+    if p not in ALLOWED_METADATA_PROVIDERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid metadata provider. Use one of: {', '.join(sorted(ALLOWED_METADATA_PROVIDERS))}",
+        )
+    return p
+
+
+def resolve_navidrome_library_path_optional(raw: Optional[str]) -> str:
+    """Return a configured Navidrome music root. Defaults to the first library."""
+    if not raw or not str(raw).strip():
+        return config.NAVIDROME_MUSIC_PATHS_LIST[0]
+    norm = os.path.normpath(os.path.abspath(os.path.expanduser(str(raw).strip())))
+    allowed_norms = {os.path.normpath(p) for p in config.NAVIDROME_MUSIC_PATHS_LIST}
+    if norm not in allowed_norms:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Navidrome library path. Use a path from GET /api/navidrome/libraries.",
+        )
+    for p in config.NAVIDROME_MUSIC_PATHS_LIST:
+        if os.path.normpath(p) == norm:
+            return p
+    return config.NAVIDROME_MUSIC_PATHS_LIST[0]
+
+
+# Hosts whose short links redirect to a full catalog URL. Only these are followed.
+_SHORT_LINK_HOSTS = {"link.deezer.com", "deezer.page.link", "spotify.link", "spotify.app.link"}
+
+
+def parse_catalog_url(url: str) -> Optional[Dict[str, str]]:
+    """Deezer/Spotify album or playlist link -> {provider, type, id}; None if not one."""
+    url = (url or "").strip()
+    m = re.match(r"^spotify:(album|playlist):([A-Za-z0-9]+)$", url)
+    if m:
+        return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
+    m = re.match(
+        r"^https?://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:user/[^/]+/)?(album|playlist)/([A-Za-z0-9]+)",
+        url,
+    )
+    if m:
+        return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
+    m = re.match(r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(album|playlist)/(\d+)", url)
+    if m:
+        return {"provider": "deezer", "type": m.group(1), "id": m.group(2)}
+    return None
+
+
+def expand_short_link(url: str) -> str:
+    m = re.match(r"^https?://([^/]+)/", url.strip() + "/")
+    if not m or m.group(1).lower() not in _SHORT_LINK_HOSTS:
+        return url
+    try:
+        r = requests.get(url.strip(), allow_redirects=True, timeout=10, stream=True)
+        r.close()
+        return r.url
+    except Exception as e:
+        print(f"Could not expand short link {url}: {e}")
+        return url

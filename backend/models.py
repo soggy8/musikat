@@ -1,0 +1,82 @@
+"""Request and response bodies of the HTTP API."""
+
+from typing import Dict, List, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+# Request models
+class SearchRequest(BaseModel):
+    query: str = Field(..., max_length=300)
+    limit: Optional[int] = Field(20, ge=1, le=100)
+    provider: Optional[str] = None  # "deezer" | "spotify"
+
+    @field_validator("query")
+    @classmethod
+    def _query_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Enter something to search for")
+        return v
+
+
+class DownloadRequest(BaseModel):
+    track_id: str
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    video_id: Optional[str] = None  # YouTube video ID if user selected a specific candidate
+    format: Optional[str] = None  # Audio format (mp3, m4a, opus, ogg, flac)
+    quality: Optional[str] = None  # Audio quality/bitrate (e.g., "128", "192", "256", "320")
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    max_retries: Optional[int] = 0  # Extra attempts if YouTube download fails (0–5)
+    navidrome_library: Optional[str] = None  # Absolute path; must match server config (see GET /api/navidrome/libraries)
+
+
+class AlbumDownloadRequest(BaseModel):
+    album_id: str
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    format: Optional[str] = None  # Audio format (mp3, m4a, opus, ogg, flac)
+    quality: Optional[str] = None  # Audio quality/bitrate (e.g., "128", "192", "256", "320")
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    max_retries: Optional[int] = 0  # Extra attempts per track if YouTube download fails (0–5)
+    navidrome_library: Optional[str] = None
+
+
+class ReverseLookupRequest(BaseModel):
+    url: str
+    provider: Optional[str] = None  # "deezer" | "spotify"
+
+
+class ReverseDownloadRequest(BaseModel):
+    youtube_url: str
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    spotify_track_id: Optional[str] = None  # Catalog track id (Spotify or Deezer depending on provider)
+    metadata: Optional[Dict] = None
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    navidrome_library: Optional[str] = None
+
+
+# Response models
+class TrackResponse(BaseModel):
+    id: str
+    name: str
+    artist: str
+    artists: List[str]
+    album: str
+    duration_ms: int
+    external_url: str
+    preview_url: Optional[str]
+    album_art: Optional[str]
+    release_date: str
+
+
+class PlaylistDownloadRequest(BaseModel):
+    playlist_id: str
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    format: Optional[str] = None
+    quality: Optional[str] = None
+    max_retries: Optional[int] = 0
+    navidrome_library: Optional[str] = None
+
+
+class LinkResolveRequest(BaseModel):
+    url: str

@@ -1,0 +1,477 @@
+"""The download queue and its workers.
+
+A job goes: catalog lookup -> YouTube search and download into a per-job staging
+folder -> tagging -> copy into the Navidrome library, or kept for the browser to fetch.
+Job state lives in utils.job_store, so the UI can poll it.
+"""
+
+import os
+import re
+import shutil
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import HTTPException
+
+import config
+from services.clients import metadata_service, metadata_service_for, navidrome_service, youtube_service
+from utils.file_handler import get_download_path, sanitize_filename
+from utils.job_store import get_job, record_completed_download, upsert_job
+from validation import (
+    DEFAULT_FORMAT,
+    clamp_download_retries,
+    resolve_format,
+    resolve_navidrome_library_path_optional,
+    resolve_quality,
+)
+
+
+def remove_stale_temp_files(max_age_sec: int = 86400) -> None:
+    """Browser downloads nobody fetched (tab closed) and leftovers from crashed
+    downloads would otherwise stay in DOWNLOAD_DIR/temp forever."""
+    temp_dir = Path(config.DOWNLOAD_DIR) / "temp"
+    if not temp_dir.is_dir():
+        return
+    cutoff = time.time() - max_age_sec
+    for f in temp_dir.rglob("*"):
+        try:
+            if f.is_file() and f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError as e:
+            print(f"Could not remove stale temp file {f}: {e}")
+    for d in sorted((d for d in temp_dir.iterdir() if d.is_dir()), reverse=True):
+        try:
+            d.rmdir()  # only succeeds when empty
+        except OSError:
+            pass
+
+
+# Downloads run here, not in FastAPI's request threadpool: a few long yt-dlp jobs
+# must not starve the API, and YouTube throttles many parallel downloads.
+download_executor = ThreadPoolExecutor(
+    max_workers=config.MAX_CONCURRENT_DOWNLOADS, thread_name_prefix="download"
+)
+
+
+def _run_logged(fn, *args) -> None:
+    try:
+        fn(*args)
+    except Exception:
+        traceback.print_exc()
+
+
+def submit_download(fn, *args) -> None:
+    """Queue a download job; jobs start in order as workers free up."""
+    download_executor.submit(_run_logged, fn, *args)
+
+
+def physical_track_file_exists(
+    track_info: dict,
+    location: str,
+    output_format: str,
+    navidrome_library_path: Optional[str] = None,
+) -> bool:
+    """True if the track is already in the chosen Navidrome library.
+
+    Browser downloads ("local") end up on the user's computer, which the server
+    cannot see, so they never count as existing.
+    """
+    if location != "navidrome":
+        return False
+    root = resolve_navidrome_library_path_optional(navidrome_library_path)
+    return navidrome_service.track_file_exists(track_info, output_format, root)
+
+
+def _remove_empty_dir(path: str) -> None:
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass  # not empty or already gone
+
+
+# Picking a free file name and writing it must be one step, or two parallel jobs
+# for same-named tracks of one album could pick the same name.
+_library_write_lock = threading.Lock()
+
+
+def copy_into_library(src: str, track_info: dict, library_root: Optional[str]) -> Path:
+    """Copy a finished download into <library>/<Album artist>/<Album>/ and remove
+    the staged file. Copies to a hidden temp name first, so Navidrome never scans
+    a half-written file and a failed copy leaves nothing behind."""
+    ext = Path(src).suffix.lstrip(".")  # the real format yt-dlp produced
+    with _library_write_lock:
+        target = navidrome_service.get_target_path(track_info, ext, library_root)
+        partial = target.with_name(f".{target.name}.part")
+        try:
+            shutil.copy2(src, partial)
+            os.replace(partial, target)
+        except BaseException:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+            raise
+    os.remove(src)
+    _remove_empty_dir(os.path.dirname(src))
+    return target
+
+
+def _job_dir(job_id: str) -> str:
+    return os.path.join(config.DOWNLOAD_DIR, "temp", sanitize_filename(job_id, "job"))
+
+
+def job_temp_dir(job_id: str) -> str:
+    """Staging folder for one job, created if needed. Separate per job, so two tracks
+    with the same artist and title downloading at once never write the same file."""
+    path = _job_dir(job_id)
+    Path(path).mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_duplicate_download_reason(
+    track_id: str,
+    provider: str,
+    location: str,
+    output_format: str,
+    track_info: Optional[dict] = None,
+    navidrome_library_path: Optional[str] = None,
+) -> Optional[str]:
+    """None if download is allowed; otherwise a short message for HTTP 409."""
+    job = get_job(track_id)
+    if job and job.get("status") in ("queued", "processing"):
+        return "A download is already in progress for this track."
+
+    if track_info is None:
+        svc = metadata_service_for(provider)
+        if svc is None:
+            return None
+        track_info = svc.get_track_details(track_id)
+    if not track_info:
+        return None
+
+    if physical_track_file_exists(track_info, location, output_format, navidrome_library_path):
+        return "This track is already in your library."
+
+    return None
+
+
+def _fail(job_id: str, message: str) -> None:
+    """Mark a job failed and remove whatever it staged (partial downloads, .part files)."""
+    upsert_job(job_id, status="error", message=message, progress=0)
+    shutil.rmtree(_job_dir(job_id), ignore_errors=True)
+
+
+def _deliver(
+    job_id: str,
+    file_path: str,
+    track_info: Dict,
+    location: str,
+    navidrome_library_path: Optional[str],
+    note: str = "",
+    record: Optional[tuple] = None,
+) -> None:
+    """Last step of every download: copy into the Navidrome library, or keep the
+    staged file for the browser to fetch. record = (track_id, provider) to remember
+    as downloaded."""
+    if location != "navidrome":
+        filename = quote(os.path.basename(file_path), safe="")
+        upsert_job(job_id, status="completed", message="Track ready for download" + note,
+                   file_path=file_path, download_url=f"api/download/file/{quote(job_id, safe='')}?filename={filename}",
+                   stage="completed", progress=100)
+        return
+
+    upsert_job(job_id, status="processing", message="Copying to Navidrome library...", stage="copying", progress=90)
+    try:
+        target_path = copy_into_library(file_path, track_info, navidrome_library_path)
+    except Exception as e:
+        _fail(job_id, f"Failed to copy to Navidrome: {e}")
+        return
+    scan = navidrome_service.finalize_track(str(target_path))
+    message = (
+        "Track successfully added to Navidrome library"
+        if scan.get("success")
+        else f"Track added to library, but the Navidrome scan failed: {scan.get('error', '')}"
+    )
+    upsert_job(job_id, status="completed", message=message + note, file_path=str(target_path),
+               stage="completed", progress=100)
+    if record and record[0]:
+        record_completed_download(*record)
+
+
+def download_and_process(
+    track_id: str,
+    location: str = "local",
+    video_id: str = None,
+    output_format: str = None,
+    audio_quality: str = None,
+    metadata_provider: str = "deezer",
+    max_retries: int = 0,
+    navidrome_library_path: Optional[str] = None,
+):
+    """Worker: look up a catalog track, find and download it from YouTube, tag it, deliver it.
+
+    navidrome_library_path: resolved absolute root when location is navidrome (must be allowlisted).
+    """
+    output_format = output_format or DEFAULT_FORMAT
+    audio_quality = audio_quality or config.AUDIO_QUALITY
+    try:
+        svc = metadata_service_for(metadata_provider)
+        if svc is None:
+            _fail(track_id, "Spotify is not configured")
+            return
+
+        upsert_job(track_id, status="processing", message="Fetching track info...", stage="fetching", progress=10)
+        track_info = svc.get_track_details(track_id)
+        if not track_info:
+            _fail(track_id, "Could not fetch track information")
+            return
+
+        if location == "navidrome" and physical_track_file_exists(
+            track_info, location, output_format, navidrome_library_path
+        ):
+            upsert_job(track_id, status="completed", message="Already in your library", stage="completed",
+                       progress=100)
+            record_completed_download(track_id, metadata_provider)
+            return
+
+        download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)
+        print(f"Downloading track {track_id} ({location}): {download_path}")
+
+        max_attempts = 1 + clamp_download_retries(max_retries)
+        download_result: Dict = {}
+        for attempt in range(max_attempts):
+            if attempt > 0:
+                delay_sec = min(8, 2 ** (attempt - 1))
+                upsert_job(track_id, status="processing", stage="downloading", progress=30,
+                           message=f"Download failed, retrying in {delay_sec}s (attempt {attempt + 1}/{max_attempts})...")
+                time.sleep(delay_sec)
+            upsert_job(track_id, status="processing", message="Searching YouTube and downloading...",
+                       stage="downloading", progress=30)
+            download_result = youtube_service.search_and_download(
+                track_info['name'], track_info['artist'], download_path, track_info,
+                video_id, output_format, audio_quality,
+            )
+            if download_result.get("success"):
+                break
+        if not download_result.get("success"):
+            _fail(track_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
+            return
+
+        upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
+        metadata_service.apply_metadata(download_result['file_path'], track_info)
+        # Shown with the result so a likely wrong match can be checked
+        note = (
+            f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
+            if download_result.get("low_confidence") else ""
+        )
+        _deliver(track_id, download_result['file_path'], track_info, location, navidrome_library_path,
+                 note=note, record=(track_id, metadata_provider))
+    except Exception as e:
+        traceback.print_exc()
+        _fail(track_id, f"Error: {e}")
+
+
+def manual_track_info(md: Dict, job_id: str, yt_info: Dict) -> Dict:
+    """Track info from the manual metadata form (validated in the endpoint)."""
+    def text(key: str, *alts: str) -> str:
+        for k in (key, *alts):
+            v = md.get(k)
+            if v is not None and str(v).strip():
+                return str(v).strip()
+        return ""
+
+    artist = text("artist")
+    track_number = text("track_number")
+    return {
+        'id': job_id,
+        'name': text("name", "title"),
+        'artist': artist,
+        'artists': [a.strip() for a in re.split(r"[;,]", artist) if a.strip()],
+        'album_artist': text("album_artist") or "YouTube",
+        'album': text("album", "album_name") or "YouTube",
+        'track_number': int(track_number) if track_number.isdigit() else 1,
+        'release_date': text("release_date"),
+        # The video thumbnail stands in for a cover
+        'album_art': yt_info.get('thumbnail') or None,
+        'duration_ms': int((yt_info.get('duration') or 0) * 1000),
+        'external_url': yt_info.get('webpage_url') or '',
+        'preview_url': None,
+    }
+
+
+def reverse_download_and_process(
+    job_id: str,
+    youtube_url: str,
+    location: str,
+    track_id: Optional[str],
+    metadata: Optional[Dict],
+    metadata_provider: str = "deezer",
+    navidrome_library_path: Optional[str] = None,
+):
+    """Worker: download a specific YouTube video and tag it with a catalog track or manual metadata."""
+    try:
+        upsert_job(job_id, status="processing", message="Extracting YouTube info...", stage="fetching", progress=10)
+        yt_info = youtube_service.extract_video_info(youtube_url)
+        if not yt_info.get('success'):
+            _fail(job_id, f"Failed to read YouTube URL: {yt_info.get('error', 'Unknown error')}")
+            return
+        video_id = yt_info.get('video_id')
+        if not video_id:
+            _fail(job_id, "Could not determine YouTube video id")
+            return
+
+        if track_id:
+            svc = metadata_service_for(metadata_provider)
+            if svc is None:
+                _fail(job_id, "Spotify is not configured")
+                return
+            upsert_job(job_id, status="processing", message="Fetching track info...", stage="fetching", progress=20)
+            track_info = svc.get_track_details(track_id)
+            if not track_info:
+                _fail(job_id, "Could not fetch track information")
+                return
+        else:
+            track_info = manual_track_info(metadata or {}, job_id, yt_info)
+
+        upsert_job(job_id, status="processing", message="Downloading from YouTube...", stage="downloading", progress=40)
+        download_path = get_download_path(track_info, job_temp_dir(job_id), DEFAULT_FORMAT)
+        download_result = youtube_service.download_by_video_id(video_id, download_path, DEFAULT_FORMAT)
+        if not download_result.get('success'):
+            _fail(job_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
+            return
+
+        upsert_job(job_id, status="processing", message="Applying metadata...", stage="tagging", progress=80)
+        metadata_service.apply_metadata(download_result['file_path'], track_info)
+        _deliver(job_id, download_result['file_path'], track_info, location, navidrome_library_path,
+                 record=(track_id, metadata_provider) if track_id else None)
+    except Exception as e:
+        traceback.print_exc()
+        _fail(job_id, f"Error: {e}")
+
+
+def queue_track_batch(
+    batch_id: str,
+    title: str,
+    artist: str,
+    tracks: List[Dict],
+    provider: str,
+    location: Optional[str],
+    output_format: Optional[str],
+    quality: Optional[str],
+    max_retries: Optional[int],
+    navidrome_library: Optional[str],
+    kind: str = "album",
+    album_artist: Optional[str] = None,
+) -> Dict:
+    """Queue every track of an album or playlist that is not downloaded yet.
+
+    batch_id groups the track jobs (album_id column) so their progress can be summed.
+    """
+    location = location if location in ["local", "navidrome"] else "local"
+    location_msg = "local downloads folder" if location == "local" else "Navidrome server"
+    output_format = resolve_format(output_format)
+    quality = resolve_quality(quality)
+    navidrome_path: Optional[str] = None
+    if location == "navidrome":
+        navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
+
+    to_queue = []
+    seen = set()
+    for track in tracks:
+        if track["id"] in seen:  # playlists can list the same song twice
+            continue
+        seen.add(track["id"])
+        # Use the listing's data instead of one catalog request per track (a 200-track
+        # playlist would take minutes and hit Deezer's rate limit). The worker checks
+        # again with full details, e.g. the album artist of a playlist track.
+        listed = {**track, "album_artist": album_artist} if album_artist else track
+        if (
+            get_duplicate_download_reason(
+                track["id"],
+                provider,
+                location,
+                output_format,
+                track_info=listed,
+                navidrome_library_path=navidrome_path,
+            )
+            is None
+        ):
+            to_queue.append(track)
+
+    if not to_queue:
+        raise HTTPException(
+            status_code=400,
+            detail=f"All tracks in this {kind} are already downloaded or still downloading.",
+        )
+
+    upsert_job(
+        f"{kind}:{batch_id}",
+        status="queued",
+        message=f"{kind.capitalize()} '{title}' queued",
+        stage="queued",
+        progress=0,
+        album_id=batch_id,
+        payload={
+            "album_id": batch_id,
+            "album_name": title,
+            "artist": artist,
+            "track_ids": [t["id"] for t in to_queue],
+            "total_tracks": len(to_queue),
+        },
+    )
+
+    for track in to_queue:
+        upsert_job(
+            track["id"],
+            status="queued",
+            message=f"Queued ({kind.capitalize()}: {title})",
+            progress=0,
+            stage="queued",
+            album_id=batch_id,
+            payload={"provider": provider, "record_track_id": track["id"]},
+        )
+        submit_download(
+            download_and_process,
+            track["id"],
+            location,
+            None,
+            output_format,
+            quality,
+            provider,
+            clamp_download_retries(max_retries),
+            navidrome_path,
+        )
+
+    skipped = len(seen) - len(to_queue)
+    return {
+        "status": "queued",
+        "message": f"Queued {len(to_queue)} track(s) from '{title}' to {location_msg}"
+        + (f" ({skipped} skipped — already in library)" if skipped else ""),
+        "total_tracks": len(to_queue),
+        "skipped_tracks": skipped,
+        "queued_track_ids": [t["id"] for t in to_queue],
+    }
+
+
+def schedule_temp_cleanup(file_path: str) -> None:
+    """Delete a served temp file after TEMP_FILE_CLEANUP_DELAY_SEC, so duplicate
+    requests (extra tabs, extensions, browser retries) still find it."""
+
+    def remove() -> None:
+        try:
+            os.remove(file_path)
+            print(f"Cleaned up temp file: {file_path}")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"Error cleaning up temp file {file_path}: {e}")
+        _remove_empty_dir(os.path.dirname(file_path))
+
+    timer = threading.Timer(max(2, config.TEMP_FILE_CLEANUP_DELAY_SEC), remove)
+    timer.daemon = True
+    timer.start()

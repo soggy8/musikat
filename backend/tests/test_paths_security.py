@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app as app_module
+import downloads
 from services.navidrome import NavidromeService
 from utils.file_handler import primary_album_artist, sanitize_filename, track_artists
 from utils.job_store import upsert_job
@@ -88,7 +89,7 @@ def test_copy_into_library_numbers_same_named_tracks(tmp_path):
         src = tmp_path / f"stage{i}" / "A - Intro.m4a"
         src.parent.mkdir()
         src.write_bytes(b"x")
-        names.append(app_module.copy_into_library(str(src), info, str(tmp_path / "lib")).name)
+        names.append(downloads.copy_into_library(str(src), info, str(tmp_path / "lib")).name)
         assert not src.exists() and not src.parent.exists()
     assert names == ["Intro.m4a", "Intro (1).m4a"]
     assert not list((tmp_path / "lib").rglob(".*.part"))
