@@ -74,8 +74,8 @@ NAVIDROME_USERNAME=admin  # Your Navidrome admin username
 NAVIDROME_PASSWORD=your_admin_password  # Your Navidrome admin password
 
 # Download Configuration
-OUTPUT_FORMAT=mp3
-AUDIO_QUALITY=128
+OUTPUT_FORMAT=m4a  # m4a keeps YouTube's AAC as is; mp3/opus/ogg/flac re-encode it
+AUDIO_QUALITY=192  # kbps, used when re-encoding
 
 # API Configuration
 API_HOST=0.0.0.0  # Listen on all interfaces
