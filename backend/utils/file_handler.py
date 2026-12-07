@@ -40,7 +40,8 @@ def primary_album_artist(track_info: Dict) -> str:
         return str(album_artists[0]).strip()
     raw = track_info.get('album_artist')
     if isinstance(raw, str) and raw.strip():
-        return re.split(r'[;,]', raw)[0].strip() or raw.strip()
+        # Only ";" separates artists here: "Earth, Wind & Fire" is one name
+        return raw.split(';')[0].strip() or raw.strip()
     artists = track_artists(track_info)
     return artists[0] if artists else 'Unknown Artist'
 

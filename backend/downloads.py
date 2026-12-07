@@ -6,7 +6,6 @@ Job state lives in utils.job_store, so the UI can poll it.
 """
 
 import os
-import re
 import shutil
 import threading
 import time
@@ -298,7 +297,8 @@ def manual_track_info(md: Dict, job_id: str, yt_info: Dict) -> Dict:
         'id': job_id,
         'name': text("name", "title"),
         'artist': artist,
-        'artists': [a.strip() for a in re.split(r"[;,]", artist) if a.strip()],
+        # ";" separates artists (as the form says); commas belong to names like "Earth, Wind & Fire"
+        'artists': [a.strip() for a in artist.split(";") if a.strip()],
         'album_artist': text("album_artist") or "YouTube",
         'album': text("album", "album_name") or "YouTube",
         'track_number': int(track_number) if track_number.isdigit() else 1,

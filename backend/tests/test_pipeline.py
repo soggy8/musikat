@@ -90,3 +90,13 @@ def test_failed_tagging_is_reported(library, monkeypatch):
     app_module.download_and_process("p5", "navidrome", None, "m4a", None, "deezer", 0, str(library))
     job = get_job("p5")
     assert job["status"] == "completed" and "tags and cover could not be written" in job["message"]
+
+
+def test_manual_artists_split_only_on_semicolons():
+    from downloads import manual_track_info
+    from utils.file_handler import primary_album_artist
+
+    info = manual_track_info({"name": "September", "artist": "Earth, Wind & Fire; Guest",
+                              "album_artist": "Earth, Wind & Fire"}, "yt-x", {})
+    assert info["artists"] == ["Earth, Wind & Fire", "Guest"]
+    assert primary_album_artist(info) == "Earth, Wind & Fire"
