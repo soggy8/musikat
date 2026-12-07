@@ -75,7 +75,15 @@ class NavidromeService:
         try:
             response = requests.get(f"{self.api_url}/rest/startScan.view", params=params, timeout=10)
         except requests.RequestException as e:
-            return f"Navidrome not reachable at {self.api_url}: {e}"
+            # Never include str(e): it contains the request URL, and the token and
+            # salt in it are enough to log in to Navidrome.
+            if isinstance(e, requests.Timeout):
+                reason = "timed out"
+            elif isinstance(e, requests.ConnectionError):
+                reason = "could not connect"
+            else:
+                reason = type(e).__name__
+            return f"Navidrome not reachable at {self.api_url} ({reason})"
         if response.status_code != 200:
             return f"Navidrome scan request failed (HTTP {response.status_code})"
         try:

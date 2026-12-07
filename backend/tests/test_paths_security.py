@@ -110,3 +110,21 @@ def test_youtube_urls_and_ids_pass_validation():
 def test_download_rejects_bad_video_id(client):
     r = client.post("/api/download", json={"track_id": "1", "format": "m4a", "video_id": "x&list=evil"})
     assert r.status_code == 400
+
+
+def test_scan_error_does_not_leak_the_auth_token(monkeypatch):
+    import requests
+
+    from services.navidrome import NavidromeService
+
+    svc = NavidromeService()
+    svc.api_url, svc.username, svc.password = "https://nd.example", "me", "secret"
+
+    def fail(url, params=None, timeout=None):
+        raise requests.ConnectionError(f"Max retries exceeded with url: /rest/startScan.view?t={params['t']}&s={params['s']}")
+
+    monkeypatch.setattr("services.navidrome.requests.get", fail)
+    result = svc.finalize_track("/music/a.m4a")
+    assert result["success"] is False
+    assert "could not connect" in result["error"]
+    assert "t=" not in result["error"] and "s=" not in result["error"]
