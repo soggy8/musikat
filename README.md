@@ -183,14 +183,18 @@ Full behavior is defined in `backend/app.py`.
 ```
 musikat/
 ├── backend/
-│   ├── app.py
+│   ├── app.py               # HTTP API and the page
+│   ├── downloads.py         # download queue and workers
+│   ├── validation.py        # allow-lists for request values
+│   ├── models.py            # request/response bodies
 │   ├── config.py
 │   ├── requirements.txt
 │   ├── env.example
 │   ├── static/              # styles.css, js/ (frontend, one file per feature)
 │   ├── templates/           # index.html
-│   ├── services/            # deezer, spotify, youtube, metadata, navidrome
+│   ├── services/            # deezer, spotify, youtube, metadata, lyrics, navidrome
 │   ├── utils/               # file_handler, job_store, navidrome_library_sync
+│   ├── scripts/             # match_debug.py: see how a track's YouTube match is scored
 │   └── tests/
 ├── images/
 ├── Dockerfile

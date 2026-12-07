@@ -351,9 +351,9 @@ class YouTubeService:
         yt_duration_seconds: Optional[int] = None,
         yt_duration_str: str = "",
     ) -> float:
-        """Improved multi-signal match score.
+        """Match score from title, artist and duration similarity plus result rank.
 
-        Mirrors the scoring you validated in [`debug_ytmusic_scoring.py`](debug_ytmusic_scoring.py:1).
+        To see the scores for a real track: scripts/match_debug.py.
         """
         spotify_title = track_name
         spotify_artists = []
