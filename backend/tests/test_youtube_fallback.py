@@ -50,3 +50,28 @@ def test_is_unavailable_error() -> None:
     assert YouTubeService.is_unavailable_error("ERROR: [youtube] x: Video unavailable")
     assert YouTubeService.is_unavailable_error("This video is not available")
     assert not YouTubeService.is_unavailable_error("HTTP Error 403: Forbidden")
+
+
+def test_low_score_uses_best_scored_candidate_and_flags_it(monkeypatch) -> None:
+    svc, tried = _service(monkeypatch, {
+        "v1": {"success": False, "error": "Video unavailable"},
+        "v2": {"success": False, "error": "Private video"},
+        "v3": {"success": True, "file_path": "/tmp/x.mp3"},
+    })
+    result = svc.search_and_download("Song", "Artist", "/tmp/out.mp3")
+    assert tried == ["v1", "v2", "v3"]
+    assert result["success"] and result["low_confidence"] is True
+
+
+def test_no_candidates_is_an_error_not_a_blind_search(monkeypatch) -> None:
+    svc = YouTubeService.__new__(YouTubeService)
+    svc.output_format, svc.audio_quality = "mp3", "320"
+    monkeypatch.setattr(svc, "search_candidates", lambda *a, **k: {"success": False, "candidates": [], "error": "none"})
+    monkeypatch.setattr(svc, "download_by_video_id", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+    assert svc.search_and_download("Song", "Artist", "/tmp/out.mp3") == {"success": False, "error": "none"}
+
+
+def test_meta_words_removed_only_as_whole_words() -> None:
+    svc = YouTubeService.__new__(YouTubeService)
+    assert "audioslave" in svc.normalize_text("Audioslave - Like a Stone (Official Audio)")
+    assert "official" not in svc.normalize_text("Audioslave - Like a Stone (Official Audio)")

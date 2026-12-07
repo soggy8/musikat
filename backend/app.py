@@ -438,6 +438,11 @@ def download_and_process(
 
         # Apply metadata to downloaded file
         metadata_service.apply_metadata(download_result['file_path'], track_info)
+        # Shown with the result so a likely wrong match can be checked
+        match_note = (
+            f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
+            if download_result.get("low_confidence") else ""
+        )
 
         # Handle completion based on location
         if location == "navidrome":
@@ -467,7 +472,7 @@ def download_and_process(
                 if navidrome_result.get('success'):
                     upsert_job(track_id,
                                status="completed",
-                               message="Track successfully added to Navidrome library",
+                               message="Track successfully added to Navidrome library" + match_note,
                                file_path=str(target_path),
                                stage="completed",
                                progress=100
@@ -477,7 +482,7 @@ def download_and_process(
                 else:
                     upsert_job(track_id,
                                status="completed",
-                               message=f"Track added to library (scan may need manual trigger): {navidrome_result.get('error', '')}",
+                               message=f"Track added to library, but the Navidrome scan failed: {navidrome_result.get('error', '')}" + match_note,
                                file_path=str(target_path),
                                stage="completed",
                                progress=100
@@ -499,7 +504,7 @@ def download_and_process(
             download_url = f"api/download/file/{track_id}?filename={encoded_filename}"
             upsert_job(track_id,
                        status="completed",
-                       message="Track ready for download",
+                       message="Track ready for download" + match_note,
                        file_path=download_result['file_path'],
                        download_url=download_url,  # URL to trigger browser download
                        stage="completed",
@@ -833,7 +838,7 @@ def reverse_download_and_process(
                 upsert_job(job_id,
                            status="completed",
                            message="Track successfully added to Navidrome library" if navidrome_result.get(
-                               'success') else f"Track added to library (scan may need manual trigger): {navidrome_result.get('error', '')}",
+                               'success') else f"Track added to library, but the Navidrome scan failed: {navidrome_result.get('error', '')}",
                            file_path=str(target_path),
                            stage="completed",
                            progress=100,

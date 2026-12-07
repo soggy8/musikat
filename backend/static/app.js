@@ -1108,10 +1108,13 @@ function pollDownloadStatus(trackId, track) {
 
                 if (status.status === 'completed') {
                     pendingRetryByTrackId.delete(trackId);
+                    // The server flags a match it is unsure about; keep that visible
+                    const uncertain = /uncertain match/i.test(status.message || '');
                     if (status.download_url) {
                         const ok = await fetchLocalTrackFileOnce(trackId, status.download_url, status.file_path);
                         if (ok) {
-                            updateStatusItem(trackId, 'completed', 'Download started - check your Downloads folder', 100);
+                            updateStatusItem(trackId, 'completed',
+                                uncertain ? status.message : 'Download started - check your Downloads folder', 100);
                         } else {
                             updateStatusItem(trackId, 'error', 'Could not fetch the file from the server');
                             attachRetryButton(trackId, track);
@@ -1121,7 +1124,7 @@ function pollDownloadStatus(trackId, track) {
                     }
 
                     setTimeout(() => {
-                        removeStatusItem(trackId);
+                        if (!uncertain) removeStatusItem(trackId);
                         activeDownloads.delete(trackId);
                         finishPoll();
                     }, 5000);

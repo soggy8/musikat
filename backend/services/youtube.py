@@ -212,8 +212,9 @@ class YouTubeService:
             "official",
             "music video",
         ]
+        # Whole words only: "audio" must not be cut out of "Audioslave", nor "hd" out of words
         for t in meta_tokens:
-            s = s.replace(t, " ")
+            s = re.sub(rf"\b{re.escape(t)}\b", " ", s)
 
         # remove bracketed meta (best-effort)
         s = re.sub(r"\((official|mv|music video|lyrics|lyric video|audio|hd|4k)[^)]*\)", " ", s)
@@ -320,15 +321,21 @@ class YouTubeService:
 
         adj = 0.0
 
-        sp_live = any(k in sp for k in ["live", "现场", "現場"])
-        yt_live = any(k in yt for k in ["live", "现场", "現場"])
+        def is_live(t: str) -> bool:
+            return bool(re.search(r"\blive\b", t)) or "现场" in t or "現場" in t
+
+        sp_live = is_live(sp)
+        yt_live = is_live(yt)
         if sp_live and yt_live:
             adj += 0.05
 
-        if ("cover" in yt or "翻唱" in yt) and ("cover" not in sp and "翻唱" not in sp):
+        def has(word: str, t: str) -> bool:
+            return bool(re.search(rf"\b{word}\b", t))
+
+        if (has("cover", yt) or "翻唱" in yt) and not (has("cover", sp) or "翻唱" in sp):
             adj -= 0.12
 
-        if "remix" in yt and "remix" not in sp:
+        if has("remix", yt) and not has("remix", sp):
             adj -= 0.10
 
         return adj
@@ -402,16 +409,8 @@ class YouTubeService:
                     artists_list = res.get('artists', [])
                     channel = ", ".join([a.get('name', '') for a in artists_list]) if artists_list else ''
 
-                    duration_str = res.get('duration', '0:00')
-                    duration = 0
-                    try:
-                        parts = duration_str.split(':')
-                        if len(parts) == 2:
-                            duration = int(parts[0]) * 60 + int(parts[1])
-                        elif len(parts) == 3:
-                            duration = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
-                    except Exception:
-                        duration = 0
+                    duration_str = res.get('duration') or ''
+                    duration = res.get('duration_seconds') or self.parse_duration_to_seconds(duration_str) or 0
 
                     thumbnails = res.get('thumbnails', [])
                     thumbnail = thumbnails[-1].get('url', '') if thumbnails else ''
@@ -481,7 +480,7 @@ class YouTubeService:
                                 track_info=track_info,
                                 rank=idx,
                                 source='yt-dlp',
-                                yt_duration_seconds=duration if isinstance(duration, int) else None,
+                                yt_duration_seconds=int(duration) if isinstance(duration, (int, float)) and duration else None,
                                 yt_duration_str="",
                             )
 
@@ -523,7 +522,7 @@ class YouTubeService:
         
         result = {
             'success': True,
-            'candidates': candidates[:3],
+            'candidates': candidates[:max(3, num_results)],
             'best_score': best_score,
             'needs_confirmation': needs_confirmation,
             'threshold': CONFIDENCE_THRESHOLD
@@ -641,175 +640,40 @@ class YouTubeService:
             }
     
     def search_and_download(self, track_name: str, artist: str, output_path: str, track_info: Dict = None, video_id: str = None, output_format: str = None, audio_quality: str = None) -> Dict:
-        """Search YouTube for a track and download it. If video_id is provided, download that specific video."""
+        """Find the best YouTube match for a track and download it (or video_id if given).
+
+        Candidates are tried best score first; one that is unavailable (removed,
+        private, region-locked) is skipped. A low best score is still used, since
+        it is the best scored option, but the result says so (low_confidence).
+        """
         output_format = (output_format or self.output_format or "mp3").strip().lower()
         audio_quality = audio_quality or self.audio_quality
 
-        # If a specific video_id is provided, download it directly
         if video_id:
             return self.download_by_video_id(video_id, output_path, output_format, audio_quality)
-        
-        # Try to find the best candidate using our search logic (YTMusic with yt-dlp fallback)
-        # This ensures album downloads and auto-downloads use the best available source
-        try:
-            search_result = self.search_candidates(track_name, artist, track_info, num_results=3)
-            if search_result.get('success') and search_result.get('candidates'):
-                # Auto-select high-confidence matches, best first. If a video turns out to be
-                # unavailable (removed, private, region-locked), try the next one.
-                confident = [c for c in search_result['candidates'] if c['score'] >= CONFIDENCE_THRESHOLD]
-                for candidate in confident:
-                    print(f"Auto-selected candidate for download: '{candidate['title']}' (Score: {candidate['score']}, Source: {candidate.get('source')})")
-                    result = self.download_by_video_id(candidate['video_id'], output_path, output_format, audio_quality)
-                    if result.get('success') or not self.is_unavailable_error(result.get('error', '')):
-                        return result
-                    print(f"Candidate {candidate['video_id']} is unavailable, trying the next match: {result.get('error')}")
-        except Exception as e:
-            print(f"Pre-download search failed: {e}")
 
-        # Fallback to original yt-dlp search and download logic if no high-confidence candidate found
-        # Create more specific search query to get better matches
-        # Include album name if available for better matching
-        if track_info and track_info.get('album'):
-            query = f"{artist} {track_name} {track_info.get('album')} official"
-        else:
-            query = f"{artist} {track_name} official audio"
-        
-        # Convert to absolute path to avoid filesystem issues
-        output_path = os.path.abspath(output_path)
-        base_path = self._output_base_path(output_path, output_format)
-        
-        # If the user wants m4a and YouTube provides it as itag 140 (m4a/aac),
-        # keep the original container by skipping FFmpegExtractAudio.
-        wants_m4a_passthrough = (output_format or '').lower() == 'm4a'
+        search_result = self.search_candidates(track_name, artist, track_info, num_results=5)
+        candidates = search_result.get("candidates") or []
+        if not candidates:
+            return {"success": False, "error": search_result.get("error") or "No match found on YouTube"}
 
-        ydl_opts = {
-            # Avoid HLS (m3u8) formats that get blocked - prefer direct audio formats
-            'format': 'bestaudio[ext=m4a][protocol!=m3u8]/bestaudio[ext=webm][protocol!=m3u8]/bestaudio[ext=opus][protocol!=m3u8]/bestaudio[protocol!=m3u8]/best[ext=m4a][protocol!=m3u8]/best[ext=webm][protocol!=m3u8]/best[height<=720][protocol!=m3u8]/best',
-            # Robust user agent to avoid 403 errors
-            'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            # Retry configuration for network issues and 403 errors
-            'retries': 10,
-            'fragment_retries': 10,
-            'file_access_retries': 3,
-            'outtmpl': self._yt_dlp_outtmpl(base_path),
-            'fixup': 'never',  # Skip FixupM4a which causes filesystem errors
-            'quiet': False,
-            'no_warnings': False,
-            'default_search': 'ytsearch1',  # Search and get first result
-            'noplaylist': True,
-            'extract_flat': False,
-            'writesubtitles': False,
-            'writeautomaticsub': False,
-        }
-
-        # Always add the FFmpegExtractAudio postprocessor when output is m4a
-        # This ensures we get a proper .m4a file even if source was Opus/webm
-        if wants_m4a_passthrough:
-            ydl_opts['postprocessors'] = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'm4a',
-                # 'preferredquality': '256',
-                'nopostoverwrites': False,
-            }]
-            ydl_opts['postprocessor_args'] = {
-                'ffmpeg': [
-                    # '-af', 'aresample=44100',
-                    '-ac', '2',
-                    '-c:a', 'copy',
-                    '-q:a', '0',
-                ]
-            }
-        else:
-            pq = self._preferred_quality_for_extract(output_format, audio_quality)
-            preferredcodec = self._ffmpeg_extract_preferredcodec(output_format)
-            ydl_opts['postprocessors'] = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': preferredcodec,
-                'preferredquality': pq,
-                'nopostoverwrites': False,
-            }]
-            if output_format not in ('flac', 'wav', 'alac'):
-                ydl_opts['postprocessor_args'] = {
-                    'ffmpeg': [
-                        '-af', 'aresample=44100',
-                        '-ac', '2',
-                    ]
-                }
-
-        ydl_opts = self._add_common_opts(ydl_opts)
-
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                # Search and download in one step (faster)
-                search_query = f"ytsearch1:{query}"
-                download_info = ydl.extract_info(search_query, download=True)
-
-                meta = download_info
-                # Extract actual video info from ytsearch result (it returns entries)
-                if download_info.get('entries'):
-                    video_entry = download_info['entries'][0]
-                    if video_entry:
-                        # Validate the match after download
-                        youtube_title = (video_entry.get('title') or download_info.get('title') or '').lower()
-                        youtube_uploader = (video_entry.get('uploader') or download_info.get('uploader') or '').lower()
-
-                        track_name_lower = track_name.lower()
-                        artist_parts = [a.strip().lower() for a in artist.lower().split(',')]
-                        main_artist = artist_parts[0] if artist_parts else ''
-
-                        # Check if title contains key words from track name
-                        track_words = [w for w in track_name_lower.split() if len(w) > 2]
-                        title_match = track_name_lower in youtube_title or any(word in youtube_title for word in track_words)
-                        artist_match = main_artist in youtube_title or main_artist in youtube_uploader
-
-                        # Log for debugging (non-blocking)
-                        print(f"YouTube result: '{video_entry.get('title') or download_info.get('title')}' by '{video_entry.get('uploader') or download_info.get('uploader')}'")
-                        print(f"Looking for: '{track_name}' by '{artist}' - Match: title={title_match}, artist={artist_match}")
-
-                        if video_entry.get('title'):
-                            meta = video_entry
-
-                actual_path = self._resolve_downloaded_audio(
-                    base_path, output_format, wants_m4a_passthrough, download_info, ydl
-                )
-                if not actual_path:
-                    exp = f"{base_path}.m4a" if wants_m4a_passthrough else f"{base_path}.{output_format}"
-                    raise FileNotFoundError(f"Downloaded file not found. Expected: {exp}")
-
-                return {
-                    'success': True,
-                    'file_path': actual_path,
-                    'title': meta.get('title', track_name),
-                    'duration': meta.get('duration', 0),
-                    'url': meta.get('webpage_url', ''),
-                }
-        
-        except Exception as e:
-            error_msg = str(e)
-            
-            # Provide helpful error messages for common issues
-            if '403' in error_msg or 'Forbidden' in error_msg:
-                error_msg = "YouTube blocked the request (HTTP 403). This can happen due to rate limiting, IP blocking, or YouTube's anti-bot measures. Try again in a few minutes, or ensure yt-dlp is up to date: pip install --upgrade yt-dlp"
-            elif 'HTTP Error' in error_msg:
-                error_msg = f"Network error: {error_msg}. Check your internet connection and try again."
-            elif 'unable to download video data' in error_msg.lower():
-                error_msg = f"YouTube download failed: {error_msg}. This may be due to the video being unavailable, region-locked, or YouTube blocking the request. Try a different track or wait a few minutes."
-            
-            print(f"YouTube download error: {e}")
-            return {
-                'success': False,
-                'error': error_msg
-            }
-    
-    def sanitize_filename(self, filename: str) -> str:
-        """Remove invalid characters from filename"""
-        # Remove invalid characters
-        filename = re.sub(r'[<>:"/\\|?*]', '', filename)
-        # Replace multiple spaces with single space
-        filename = re.sub(r'\s+', ' ', filename)
-        # Trim
-        filename = filename.strip()
-        return filename
+        last_error = "No playable match found on YouTube"
+        for candidate in candidates:
+            low = candidate["score"] < CONFIDENCE_THRESHOLD
+            print(
+                f"Downloading candidate '{candidate['title']}' (score {candidate['score']}, "
+                f"{candidate.get('source')}){' [low confidence]' if low else ''}"
+            )
+            result = self.download_by_video_id(candidate["video_id"], output_path, output_format, audio_quality)
+            if result.get("success"):
+                result["low_confidence"] = low
+                result["match_title"] = candidate["title"]
+                return result
+            last_error = result.get("error", last_error)
+            if not self.is_unavailable_error(last_error):
+                return result
+            print(f"Candidate {candidate['video_id']} is unavailable, trying the next match: {last_error}")
+        return {"success": False, "error": last_error}
 
     def extract_video_info(self, url_or_id: str) -> Dict:
         """Extract YouTube video metadata (no download).
