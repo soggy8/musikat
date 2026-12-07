@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import config
-from utils.job_store import record_completed_download
+from utils.job_store import get_synced_mtimes, mark_file_synced, record_completed_download
 
 AUDIO_EXTENSIONS = frozenset(
     {".mp3", ".m4a", ".flac", ".opus", ".ogg", ".wav", ".aac", ".wma"}
@@ -22,6 +22,13 @@ def _norm(s: str) -> str:
     if not s:
         return ""
     return re.sub(r"[^a-z0-9]+", "", s.lower())
+
+
+def _norm_title(s: str) -> str:
+    """Title without version notes: "Song (Remastered 2011)" / "Song - Live" -> "song"."""
+    s = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", s or "")
+    s = re.split(r"\s[-\u2013\u2014]\s", s)[0]
+    return _norm(s)
 
 
 def _first_tag_value(audio: Any, keys: Tuple[str, ...]) -> Optional[str]:
@@ -101,6 +108,23 @@ def read_artist_title(path: Path) -> Optional[Tuple[str, str]]:
     return None
 
 
+def read_isrc(path: Path) -> Optional[str]:
+    """ISRC tag (written by Musikat and most taggers), if any."""
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(str(path))
+    except Exception:
+        return None
+    if audio is None or not getattr(audio, "tags", None):
+        return None
+    value = _first_tag_value(audio.tags, ("TSRC", "ISRC", "isrc", "----:com.apple.iTunes:ISRC"))
+    if isinstance(value, str) and value.startswith("b'"):
+        value = value[2:-1]
+    value = (value or "").strip().upper()
+    return value if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", value) else None
+
+
 def _parse_filename_stem(path: Path) -> Optional[Tuple[str, str]]:
     stem = path.stem
     if " - " in stem:
@@ -122,34 +146,46 @@ def iter_audio_files(root: Path):
 def _best_catalog_id(
     hits: List[Dict[str, Any]], artist: str, title: str
 ) -> Optional[str]:
-    if not hits:
-        return None
+    """Search hit that matches both title and artist, or None.
+
+    A weak or missing match returns None: recording the wrong track as downloaded
+    would hide it from the user as "already in your library".
+    """
     na, nt = _norm(artist), _norm(title)
+    if not na or not nt:
+        return None
     best_id = None
     best_score = -1
-    for h in hits:
+    for h in hits or []:
         ha = _norm(h.get("artist") or "")
         ht = _norm(h.get("name") or "")
-        score = 0
-        if nt and ht:
-            if nt == ht:
-                score += 100
-            elif nt in ht or ht in nt:
-                score += 60
-        if na and ha:
-            if na == ha:
-                score += 80
-            elif na in ha or ha in na:
-                score += 40
-        if score > best_score:
-            best_score = score
-            best_id = h.get("id")
-    if best_score >= 45 and best_id:
-        return str(best_id)
-    # Fallback: first search hit (still rate-limited; may mis-match obscure tracks)
-    if hits:
-        return str(hits[0].get("id") or "")
-    return None
+        if not ha or not ht:
+            continue
+        if nt == ht:
+            t_score = 100
+        elif _norm_title(title) and _norm_title(title) == _norm_title(h.get("name") or ""):
+            t_score = 60  # same song, different version note
+        else:
+            continue
+        if na == ha:
+            a_score = 80
+        elif na in ha or ha in na:
+            a_score = 40
+        else:
+            continue
+        if t_score + a_score > best_score and h.get("id"):
+            best_score = t_score + a_score
+            best_id = str(h["id"])
+    return best_id
+
+
+def _match(service: Any, path: Path, isrc: Optional[str], artist: str, title: str) -> Optional[str]:
+    if isrc:
+        hit = service.get_track_by_isrc(isrc)
+        if hit and hit.get("id"):
+            return str(hit["id"])
+    hits = service.search_tracks(f"{artist} {title}", limit=15)
+    return _best_catalog_id(hits, artist, title)
 
 
 def run_navidrome_library_sync(deezer_service: Any, spotify_service: Any = None) -> None:
@@ -168,37 +204,47 @@ def run_navidrome_library_sync(deezer_service: Any, spotify_service: Any = None)
     deezer_ok = 0
     spotify_ok = 0
     failed = 0
+    skipped = 0
+    synced = get_synced_mtimes()
 
     for path in files:
+        try:
+            mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        if synced.get(str(path)) == mtime_ns:
+            skipped += 1
+            continue
         meta = read_artist_title(path)
         if not meta:
             failed += 1
+            mark_file_synced(str(path), mtime_ns)
             continue
         artist, title = meta
-        try:
-            hits = deezer_service.search_tracks(f"{artist} {title}", limit=15)
-            did = _best_catalog_id(hits, artist, title)
-            if did:
-                record_completed_download(did, "deezer")
-                deezer_ok += 1
-        except Exception as e:
-            print(f"Navidrome sync Deezer error ({path.name}): {e}")
-
-        if spotify_service is not None:
+        isrc = read_isrc(path)
+        complete = True
+        for name, service in (("deezer", deezer_service), ("spotify", spotify_service)):
+            if service is None:
+                continue
             try:
-                shits = spotify_service.search_tracks(f"{artist} {title}", limit=15)
-                sid = _best_catalog_id(shits, artist, title)
-                if sid:
-                    record_completed_download(sid, "spotify")
-                    spotify_ok += 1
+                found = _match(service, path, isrc, artist, title)
+                if found:
+                    record_completed_download(found, name)
+                    if name == "deezer":
+                        deezer_ok += 1
+                    else:
+                        spotify_ok += 1
             except Exception as e:
-                print(f"Navidrome sync Spotify error ({path.name}): {e}")
+                complete = False  # try this file again next run
+                print(f"Navidrome sync {name} error ({path.name}): {e}")
+        if complete:
+            mark_file_synced(str(path), mtime_ns)
 
         time.sleep(float(config.NAVIDROME_SYNC_API_DELAY_SEC))
 
     print(
-        f"Navidrome library sync: scanned {len(files)} files, "
-        f"Deezer rows {deezer_ok}, Spotify rows {spotify_ok}, no tags/filename {failed}"
+        f"Navidrome library sync: {len(files)} files ({skipped} unchanged since last run), "
+        f"Deezer matches {deezer_ok}, Spotify matches {spotify_ok}, no tags/filename {failed}"
     )
 
 

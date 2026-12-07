@@ -62,6 +62,34 @@ def init_jobs_db() -> None:
             PRIMARY KEY (track_id, provider)
         )
         """)
+        # Library sync: files already looked up (skipped until they change)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS library_sync_files (
+            path TEXT PRIMARY KEY,
+            mtime_ns INTEGER NOT NULL
+        )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_synced_mtimes() -> Dict[str, int]:
+    conn = _db()
+    try:
+        return {r["path"]: r["mtime_ns"] for r in conn.execute("SELECT path, mtime_ns FROM library_sync_files")}
+    finally:
+        conn.close()
+
+
+def mark_file_synced(path: str, mtime_ns: int) -> None:
+    conn = _db()
+    try:
+        conn.execute(
+            "INSERT INTO library_sync_files (path, mtime_ns) VALUES (?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET mtime_ns = excluded.mtime_ns",
+            (path, mtime_ns),
+        )
         conn.commit()
     finally:
         conn.close()

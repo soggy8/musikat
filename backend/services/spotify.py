@@ -263,3 +263,11 @@ class SpotifyService:
         except Exception as e:
             print(f"Error fetching Spotify playlist: {e}")
             return None
+
+    def get_track_by_isrc(self, isrc: str) -> Optional[Dict]:
+        """Exact catalog track for an ISRC, or None."""
+        try:
+            items = self._search_items(f"isrc:{isrc}", "track", 1)
+        except Exception:
+            return None
+        return {"id": items[0]["id"]} if items else None

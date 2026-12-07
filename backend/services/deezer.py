@@ -256,3 +256,11 @@ class DeezerService:
             "external_url": pl.get("link", ""),
             "tracks": tracks,
         }
+
+    def get_track_by_isrc(self, isrc: str) -> Optional[Dict]:
+        """Exact catalog track for an ISRC, or None."""
+        try:
+            t = _get(f"/track/isrc:{isrc}")
+        except Exception:
+            return None
+        return _track_from_api(t) if t and t.get("id") else None
