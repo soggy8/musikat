@@ -4,7 +4,23 @@ from pathlib import Path
 from typing import List, Dict, Any
 from dotenv import load_dotenv
 
-load_dotenv()
+# Paths in settings are relative to this folder (where start.sh runs the server),
+# not to wherever the process happens to be started from.
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def _path(value: str) -> str:
+    p = Path(os.path.expanduser(value.strip()))
+    return os.path.normpath(p if p.is_absolute() else BASE_DIR / p)
+
+
+def _number(name: str, default: str, kind=int):
+    raw = os.getenv(name, default).strip()
+    try:
+        return kind(raw)
+    except ValueError:
+        raise SystemExit(f"Setting {name} must be a number, got {raw!r}") from None
 
 # Metadata provider: "deezer" (default, no API key) or "spotify" (requires credentials)
 _raw_provider = os.getenv("DEFAULT_METADATA_PROVIDER", "deezer").lower().strip()
@@ -29,10 +45,10 @@ def _parse_navidrome_paths() -> List[str]:
             p = part.strip()
             if not p:
                 continue
-            paths.append(os.path.abspath(os.path.expanduser(p)))
+            paths.append(_path(p))
     if not paths:
         single = (os.getenv("NAVIDROME_MUSIC_PATH") or "/music").strip()
-        paths.append(os.path.abspath(os.path.expanduser(single)))
+        paths.append(_path(single))
     # Deduplicate while preserving order
     seen = set()
     out: List[str] = []
@@ -74,27 +90,28 @@ NAVIDROME_PASSWORD = os.getenv("NAVIDROME_PASSWORD", "")
 # Scan music folder periodically and match files to Deezer/Spotify — mark completed_track_downloads
 _nav_sync = os.getenv("NAVIDROME_SYNC_ENABLED", "true").lower().strip()
 NAVIDROME_SYNC_ENABLED = _nav_sync in ("1", "true", "yes", "on")
-NAVIDROME_SYNC_INTERVAL_HOURS = float(os.getenv("NAVIDROME_SYNC_INTERVAL_HOURS", "4"))
-NAVIDROME_SYNC_INITIAL_DELAY_SEC = int(os.getenv("NAVIDROME_SYNC_INITIAL_DELAY_SEC", "120"))
-NAVIDROME_SYNC_API_DELAY_SEC = float(os.getenv("NAVIDROME_SYNC_API_DELAY_SEC", "0.12"))
+NAVIDROME_SYNC_INTERVAL_HOURS = _number("NAVIDROME_SYNC_INTERVAL_HOURS", "4", float)
+NAVIDROME_SYNC_INITIAL_DELAY_SEC = _number("NAVIDROME_SYNC_INITIAL_DELAY_SEC", "120")
+NAVIDROME_SYNC_API_DELAY_SEC = _number("NAVIDROME_SYNC_API_DELAY_SEC", "0.12", float)
 
 # Download Configuration
-DOWNLOAD_DIR = os.getenv("DOWNLOAD_DIR", "./downloads")  # Temporary download location for testing
+# Staging folder for downloads in progress and browser downloads, plus jobs.db
+DOWNLOAD_DIR = _path(os.getenv("DOWNLOAD_DIR") or "downloads")
 # m4a keeps YouTube's original AAC stream (no re-encode). Other formats are
 # re-encoded from that lossy source at AUDIO_QUALITY kbps.
 OUTPUT_FORMAT = os.getenv("OUTPUT_FORMAT", "m4a")
 AUDIO_QUALITY = os.getenv("AUDIO_QUALITY", "192")
 # Downloads running at the same time; the rest wait in a queue. YouTube throttles
 # or blocks many parallel downloads, so keep this small.
-MAX_CONCURRENT_DOWNLOADS = max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "2")))
+MAX_CONCURRENT_DOWNLOADS = max(1, _number("MAX_CONCURRENT_DOWNLOADS", "2"))
 # Seconds to keep browser temp files after first serve (stray duplicate GETs then get 200 instead of 404)
-TEMP_FILE_CLEANUP_DELAY_SEC = int(os.getenv("TEMP_FILE_CLEANUP_DELAY_SEC", "60"))
+TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
 # YouTube Configuration
-YOUTUBE_COOKIES_PATH = os.getenv("YOUTUBE_COOKIES_PATH", "")  # Path to YouTube cookies file (Netscape format) for yt-dlp
+YOUTUBE_COOKIES_PATH = _path(os.getenv("YOUTUBE_COOKIES_PATH")) if os.getenv("YOUTUBE_COOKIES_PATH", "").strip() else ""  # Path to YouTube cookies file (Netscape format) for yt-dlp
 
 # Optional login (HTTP Basic auth). When AUTH_PASSWORD is set, every page and API
 # call except /api/health needs AUTH_USERNAME / AUTH_PASSWORD. API clients can send
@@ -104,7 +121,7 @@ AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "")
 
 # API Configuration
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
-API_PORT = int(os.getenv("API_PORT", "8000"))
+API_PORT = _number("API_PORT", "8000")
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
 
 # Create directories if they don't exist

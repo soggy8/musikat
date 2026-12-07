@@ -102,8 +102,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
-templates = Jinja2Templates(directory="templates")
+app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 
 
 start_navidrome_library_sync_background(deezer_service, spotify_service)
