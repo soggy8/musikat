@@ -60,6 +60,21 @@ def _get_album_tracks(album_id: str) -> List[Dict]:
     return tracks
 
 
+def _get_all_pages(path: str, cap: int = 2000) -> List[Dict]:
+    """Raw items of a paged Deezer list endpoint, following "next" links."""
+    items: List[Dict] = []
+    data = _get(path, {"limit": 100})
+    while True:
+        items.extend(data.get("data") or [])
+        next_url = data.get("next")
+        if not next_url or len(items) >= cap:
+            break
+        r = requests.get(next_url, timeout=15)
+        r.raise_for_status()
+        data = r.json()
+    return items[:cap]
+
+
 class DeezerService:
     def search_tracks(self, query: str, limit: int = 20) -> List[Dict]:
         limit = max(1, min(int(limit), 100))
@@ -168,5 +183,31 @@ class DeezerService:
             "total_tracks": len(tracks),
             "album_art": cover,
             "external_url": album.get("link", ""),
+            "tracks": tracks,
+        }
+
+    def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
+        try:
+            pl = _get(f"/playlist/{playlist_id}")
+        except Exception as e:
+            print(f"Deezer playlist lookup error: {e}")
+            return None
+        if not pl or not pl.get("id"):
+            return None
+        try:
+            raw = _get_all_pages(f"/playlist/{playlist_id}/tracks")
+        except Exception as e:
+            print(f"Deezer playlist tracks lookup error: {e}")
+            raw = (pl.get("tracks") or {}).get("data") or []
+        # Tracks removed from Deezer stay in playlists with readable=false
+        tracks = [_track_from_api(t) for t in raw if t.get("id") and t.get("readable", True)]
+        return {
+            "id": str(pl["id"]),
+            "name": pl.get("title", "Playlist"),
+            "artist": (pl.get("creator") or {}).get("name", ""),
+            "release_date": "",
+            "total_tracks": len(tracks),
+            "album_art": pl.get("picture_xl") or pl.get("picture_big") or pl.get("picture_medium"),
+            "external_url": pl.get("link", ""),
             "tracks": tracks,
         }

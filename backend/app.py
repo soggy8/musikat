@@ -15,6 +15,8 @@ import shutil
 from pathlib import Path
 import time
 
+import requests
+
 # Add parent directory to path for imports
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
@@ -861,30 +863,51 @@ async def get_download_status(track_id: str):
     }
 
 
-@app.post("/api/download/album")
-async def download_album(request: AlbumDownloadRequest, background_tasks: BackgroundTasks):
-    """Start downloading all tracks from an album"""
+class PlaylistDownloadRequest(BaseModel):
+    playlist_id: str
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    format: Optional[str] = None
+    quality: Optional[str] = None
+    max_retries: Optional[int] = 0
+    navidrome_library: Optional[str] = None
 
-    provider = resolve_metadata_provider(request.provider)
-    svc = get_metadata_service(provider)
-    album_job_id = f"album:{request.album_id}"
 
-    album = svc.get_album_details(request.album_id)
+class LinkResolveRequest(BaseModel):
+    url: str
 
-    if not album:
-        raise HTTPException(status_code=404, detail="Album not found")
 
-    # Validate location
-    location = request.location if request.location in ["local", "navidrome"] else "local"
+def _queue_track_batch(
+    batch_id: str,
+    title: str,
+    artist: str,
+    tracks: List[Dict],
+    background_tasks: BackgroundTasks,
+    provider: str,
+    location: Optional[str],
+    output_format: Optional[str],
+    quality: Optional[str],
+    max_retries: Optional[int],
+    navidrome_library: Optional[str],
+    kind: str = "album",
+) -> Dict:
+    """Queue every track of an album or playlist that is not downloaded yet.
+
+    batch_id groups the track jobs (album_id column) so their progress can be summed.
+    """
+    location = location if location in ["local", "navidrome"] else "local"
     location_msg = "local downloads folder" if location == "local" else "Navidrome server"
-
-    output_format = request.format or config.OUTPUT_FORMAT
+    output_format = output_format or config.OUTPUT_FORMAT
     navidrome_path: Optional[str] = None
     if location == "navidrome":
-        navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
+        navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
 
     to_queue = []
-    for track in album["tracks"]:
+    seen = set()
+    for track in tracks:
+        if track["id"] in seen:  # playlists can list the same song twice
+            continue
+        seen.add(track["id"])
         if (
             get_duplicate_download_reason(
                 track["id"],
@@ -900,20 +923,20 @@ async def download_album(request: AlbumDownloadRequest, background_tasks: Backgr
     if not to_queue:
         raise HTTPException(
             status_code=400,
-            detail="All tracks in this album are already downloaded or still downloading.",
+            detail=f"All tracks in this {kind} are already downloaded or still downloading.",
         )
 
     upsert_job(
-        album_job_id,
+        f"{kind}:{batch_id}",
         status="queued",
-        message=f"Album '{album['name']}' queued",
+        message=f"{kind.capitalize()} '{title}' queued",
         stage="queued",
         progress=0,
-        album_id=request.album_id,
+        album_id=batch_id,
         payload={
-            "album_id": request.album_id,
-            "album_name": album["name"],
-            "artist": album["artist"],
+            "album_id": batch_id,
+            "album_name": title,
+            "artist": artist,
             "track_ids": [t["id"] for t in to_queue],
             "total_tracks": len(to_queue),
         },
@@ -923,34 +946,140 @@ async def download_album(request: AlbumDownloadRequest, background_tasks: Backgr
         upsert_job(
             track["id"],
             status="queued",
-            message=f"Queued (Album: {album['name']})",
+            message=f"Queued ({kind.capitalize()}: {title})",
             progress=0,
             stage="queued",
-            album_id=request.album_id,
+            album_id=batch_id,
             payload={"provider": provider, "record_track_id": track["id"]},
         )
         background_tasks.add_task(
             download_album_track,
             track["id"],
             location,
-            request.album_id,
+            batch_id,
             output_format,
-            request.quality,
+            quality,
             provider,
-            _clamp_download_retries(request.max_retries),
+            _clamp_download_retries(max_retries),
             navidrome_path,
         )
 
-    skipped = len(album["tracks"]) - len(to_queue)
+    skipped = len(seen) - len(to_queue)
     return {
         "status": "queued",
-        "message": f"Queued {len(to_queue)} track(s) from '{album['name']}' to {location_msg}"
+        "message": f"Queued {len(to_queue)} track(s) from '{title}' to {location_msg}"
         + (f" ({skipped} skipped — already in library)" if skipped else ""),
-        "album_id": request.album_id,
         "total_tracks": len(to_queue),
         "skipped_tracks": skipped,
         "queued_track_ids": [t["id"] for t in to_queue],
     }
+
+
+@app.post("/api/download/album")
+async def download_album(request: AlbumDownloadRequest, background_tasks: BackgroundTasks):
+    """Start downloading all tracks from an album"""
+    provider = resolve_metadata_provider(request.provider)
+    svc = get_metadata_service(provider)
+    album = svc.get_album_details(request.album_id)
+    if not album:
+        raise HTTPException(status_code=404, detail="Album not found")
+
+    result = _queue_track_batch(
+        request.album_id, album["name"], album["artist"], album["tracks"], background_tasks,
+        provider, request.location, request.format, request.quality, request.max_retries,
+        request.navidrome_library,
+    )
+    return {**result, "album_id": request.album_id}
+
+
+def _get_playlist_or_404(provider: str, playlist_id: str) -> Dict:
+    svc = get_metadata_service(provider)
+    playlist = svc.get_playlist_details(playlist_id)
+    if not playlist:
+        detail = "Playlist not found."
+        if provider == "spotify":
+            detail += (
+                " Spotify only lets apps read public playlists made by users; its own"
+                " editorial and personalised playlists (e.g. Today's Top Hits, Discover Weekly)"
+                " and private playlists can't be imported."
+            )
+        raise HTTPException(status_code=404, detail=detail)
+    if not playlist["tracks"]:
+        raise HTTPException(status_code=400, detail="This playlist has no downloadable tracks.")
+    return playlist
+
+
+@app.get("/api/playlist/{playlist_id}")
+async def get_playlist(playlist_id: str, provider: Optional[str] = Query(None)):
+    provider = resolve_metadata_provider(provider)
+    return {**_get_playlist_or_404(provider, playlist_id), "provider": provider, "type": "playlist"}
+
+
+@app.post("/api/download/playlist")
+async def download_playlist(request: PlaylistDownloadRequest, background_tasks: BackgroundTasks):
+    """Download every track of a Deezer or Spotify playlist into the usual Artist/Album layout."""
+    provider = resolve_metadata_provider(request.provider)
+    playlist = _get_playlist_or_404(provider, request.playlist_id)
+    result = _queue_track_batch(
+        f"{provider}-{request.playlist_id}", playlist["name"], playlist["artist"], playlist["tracks"],
+        background_tasks, provider, request.location, request.format, request.quality,
+        request.max_retries, request.navidrome_library, kind="playlist",
+    )
+    return {**result, "playlist_id": request.playlist_id}
+
+
+# Hosts whose short links redirect to a full catalog URL. Only these are followed.
+_SHORT_LINK_HOSTS = {"link.deezer.com", "deezer.page.link", "spotify.link", "spotify.app.link"}
+
+
+def parse_catalog_url(url: str) -> Optional[Dict[str, str]]:
+    """Deezer/Spotify album or playlist link -> {provider, type, id}; None if not one."""
+    url = (url or "").strip()
+    m = re.match(r"^spotify:(album|playlist):([A-Za-z0-9]+)$", url)
+    if m:
+        return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
+    m = re.match(
+        r"^https?://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:user/[^/]+/)?(album|playlist)/([A-Za-z0-9]+)",
+        url,
+    )
+    if m:
+        return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
+    m = re.match(r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(album|playlist)/(\d+)", url)
+    if m:
+        return {"provider": "deezer", "type": m.group(1), "id": m.group(2)}
+    return None
+
+
+def _expand_short_link(url: str) -> str:
+    m = re.match(r"^https?://([^/]+)/", url.strip() + "/")
+    if not m or m.group(1).lower() not in _SHORT_LINK_HOSTS:
+        return url
+    try:
+        r = requests.get(url.strip(), allow_redirects=True, timeout=10, stream=True)
+        r.close()
+        return r.url
+    except Exception as e:
+        print(f"Could not expand short link {url}: {e}")
+        return url
+
+
+@app.post("/api/link/resolve")
+async def resolve_link(request: LinkResolveRequest):
+    """Album or playlist details for a pasted Deezer or Spotify link."""
+    parsed = parse_catalog_url(request.url) or parse_catalog_url(_expand_short_link(request.url))
+    if not parsed:
+        raise HTTPException(
+            status_code=400,
+            detail="Not a Deezer or Spotify album or playlist link.",
+        )
+    provider = resolve_metadata_provider(parsed["provider"])
+    if parsed["type"] == "playlist":
+        data = _get_playlist_or_404(provider, parsed["id"])
+    else:
+        data = get_metadata_service(provider).get_album_details(parsed["id"])
+        if not data:
+            raise HTTPException(status_code=404, detail="Album not found")
+    return {**data, "provider": provider, "type": parsed["type"]}
 
 
 def download_album_track(

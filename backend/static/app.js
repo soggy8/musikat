@@ -381,6 +381,29 @@ async function handleSearch() {
         return;
     }
 
+    // Deezer / Spotify playlist or album link: show it with a "Download All" button
+    if (isCatalogLink(query)) {
+        hideError();
+        showLoading();
+        hideResults();
+        hideReverseResults();
+        try {
+            const response = await fetch(resolveAppUrl('api/link/resolve'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: query }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.detail || 'Could not open this link');
+            hideLoading();
+            renderCollectionModal(data);
+        } catch (err) {
+            hideLoading();
+            showError(err.message);
+        }
+        return;
+    }
+
     // Reverse flow: YouTube / YouTube Music URL pasted into search box
     if (isYouTubeUrl(query)) {
         hideError();
@@ -446,6 +469,17 @@ let reverseState = {
     selectedSpotifyTrackId: null,
     manualMetadata: null,
 };
+
+function isCatalogLink(input) {
+    if (/^spotify:(album|playlist):/i.test(input)) return true;
+    try {
+        const host = new URL(input).hostname.toLowerCase();
+        return ['open.spotify.com', 'spotify.link', 'spotify.app.link', 'deezer.com', 'www.deezer.com',
+            'link.deezer.com', 'deezer.page.link'].includes(host);
+    } catch {
+        return false;
+    }
+}
 
 function isYouTubeUrl(input) {
     try {
@@ -726,6 +760,8 @@ function createTrackCard(track, isDownloaded = false) {
 
 async function downloadTrack(track, selectedVideoId = null) {
     const trackId = track.id;
+    // Tracks from a pasted link carry their own catalog, which may differ from the setting
+    const provider = track.provider || getMetadataProvider();
 
     const place = getDownloadLocationPlace();
 
@@ -735,7 +771,7 @@ async function downloadTrack(track, selectedVideoId = null) {
             updateDownloadButton(trackId, true);
             console.log('Fetching YouTube candidates for:', trackId);
             const candidatesResponse = await fetch(
-                resolveAppUrl(`api/youtube/candidates/${encodeURIComponent(trackId)}?provider=${encodeURIComponent(getMetadataProvider())}`),
+                resolveAppUrl(`api/youtube/candidates/${encodeURIComponent(trackId)}?provider=${encodeURIComponent(provider)}`),
             );
             
             if (candidatesResponse.ok) {
@@ -808,7 +844,7 @@ async function downloadTrack(track, selectedVideoId = null) {
                 video_id: selectedVideoId,
                 format: format,
                 quality: quality,
-                provider: getMetadataProvider(),
+                provider: provider,
                 max_retries: getDownloadMaxRetries(),
                 ...navidromeLibraryField(place),
             }),
@@ -1300,45 +1336,51 @@ async function showAlbumDetails(albumId) {
             resolveAppUrl(`api/album/${encodeURIComponent(albumId)}?provider=${encodeURIComponent(getMetadataProvider())}`),
         );
         if (!response.ok) throw new Error('Failed to fetch album');
-        
         const album = await response.json();
-        currentAlbum = album;
-        
-        const modal = document.getElementById('albumModal');
-        const title = document.getElementById('albumModalTitle');
-        const details = document.getElementById('albumDetails');
-        const tracksList = document.getElementById('albumTracksList');
-        
-        title.textContent = album.name;
-        
-        const albumArt = album.album_art || 'https://via.placeholder.com/150?text=No+Image';
-        const year = album.release_date ? album.release_date.split('-')[0] : '';
-        
-        details.innerHTML = `
-            <div class="album-header">
-                <img src="${albumArt}" alt="${escapeHtml(album.name)}" class="album-detail-art" />
-                <div class="album-header-info">
-                    <h3>${escapeHtml(album.name)}</h3>
-                    <p class="album-header-artist">${escapeHtml(album.artist)}</p>
-                    <p class="album-header-meta">${album.total_tracks} tracks${year ? ' • ' + year : ''}</p>
-                </div>
-            </div>
-        `;
-        
-        tracksList.innerHTML = album.tracks.map((track, index) => `
-            <div class="album-track">
-                <span class="track-number">${track.track_number || index + 1}</span>
-                <div class="track-details">
-                    <span class="track-title">${escapeHtml(track.name)}</span>
-                    <span class="track-duration">${formatDuration(track.duration_ms)}</span>
-                </div>
-            </div>
-        `).join('');
-        
-        modal.classList.remove('hidden');
+        renderCollectionModal({ ...album, type: 'album', provider: getMetadataProvider() });
     } catch (err) {
         showError(`Failed to load album: ${err.message}`);
     }
+}
+
+// Album or playlist in the modal. data.type is 'album' or 'playlist'; data.provider is its catalog.
+function renderCollectionModal(data) {
+    currentAlbum = data;
+    const isPlaylist = data.type === 'playlist';
+
+    const modal = document.getElementById('albumModal');
+    const title = document.getElementById('albumModalTitle');
+    const details = document.getElementById('albumDetails');
+    const tracksList = document.getElementById('albumTracksList');
+
+    title.textContent = data.name;
+
+    const art = data.album_art || 'https://via.placeholder.com/150?text=No+Image';
+    const year = data.release_date ? data.release_date.split('-')[0] : '';
+    const byline = isPlaylist ? (data.artist ? `Playlist by ${data.artist}` : 'Playlist') : data.artist;
+
+    details.innerHTML = `
+        <div class="album-header">
+            <img src="${escapeHtml(art)}" alt="${escapeHtml(data.name)}" class="album-detail-art" />
+            <div class="album-header-info">
+                <h3>${escapeHtml(data.name)}</h3>
+                <p class="album-header-artist">${escapeHtml(byline)}</p>
+                <p class="album-header-meta">${data.total_tracks} tracks${year ? ' • ' + year : ''}</p>
+            </div>
+        </div>
+    `;
+
+    tracksList.innerHTML = data.tracks.map((track, index) => `
+        <div class="album-track">
+            <span class="track-number">${isPlaylist ? index + 1 : (track.track_number || index + 1)}</span>
+            <div class="track-details">
+                <span class="track-title">${escapeHtml(track.name)}${isPlaylist ? ` <span class="track-duration">${escapeHtml(track.artist)}</span>` : ''}</span>
+                <span class="track-duration">${formatDuration(track.duration_ms)}</span>
+            </div>
+        </div>
+    `).join('');
+
+    modal.classList.remove('hidden');
 }
 
 function hideAlbumModal() {
@@ -1356,15 +1398,16 @@ async function downloadAlbum() {
     const quality = (qualitySelect && qualitySelect.value) ? qualitySelect.value : defaultQuality;
     
     try {
-        const response = await fetch(resolveAppUrl('api/download/album'), {
+        const isPlaylist = currentAlbum.type === 'playlist';
+        const response = await fetch(resolveAppUrl(isPlaylist ? 'api/download/playlist' : 'api/download/album'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                album_id: currentAlbum.id,
+                ...(isPlaylist ? { playlist_id: currentAlbum.id } : { album_id: currentAlbum.id }),
                 location: place.location,
                 format: format,
                 quality: quality,
-                provider: getMetadataProvider(),
+                provider: currentAlbum.provider || getMetadataProvider(),
                 max_retries: getDownloadMaxRetries(),
                 ...navidromeLibraryField(place),
             })
@@ -1372,7 +1415,7 @@ async function downloadAlbum() {
         
         if (!response.ok) {
             const err = await response.json();
-            throw new Error(err.detail || 'Failed to start album download');
+            throw new Error(err.detail || 'Failed to start download');
         }
         
         const result = await response.json();
@@ -1384,16 +1427,17 @@ async function downloadAlbum() {
         const tracksToPoll = currentAlbum.tracks.filter(t => queuedIds.has(t.id));
 
         tracksToPoll.forEach(track => {
+            track.provider = currentAlbum.provider;
             pendingRetryByTrackId.set(track.id, { track, videoId: null });
             activeDownloads.set(track.id, { status: 'queued', progress: 0, track: track });
-            addStatusItem(track.id, track, 'queued', `Queued (Album: ${currentAlbum.name})`, 0);
+            addStatusItem(track.id, track, 'queued', `Queued (${isPlaylist ? 'Playlist' : 'Album'}: ${currentAlbum.name})`, 0);
             pollDownloadStatus(track.id, track);
         });
         
         hideAlbumModal();
         
     } catch (err) {
-        showError(`Album download failed: ${err.message}`);
+        showError(`Download failed: ${err.message}`);
     }
 }
 

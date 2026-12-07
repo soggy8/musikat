@@ -15,6 +15,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 ## Features
 
 - Search **Deezer** or **Spotify** for tracks and albums
+- **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
 - Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
@@ -166,6 +167,9 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 | POST | `/api/search/albums` | Album search |
 | POST | `/api/download` | Body includes `track_id`, `location` (`local` \| `navidrome`), optional `navidrome_library` (absolute path; must match server config), `provider`, format/quality |
 | POST | `/api/download/album` | Album download; same `location` / `navidrome_library` pattern |
+| POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album or playlist link). Returns the album or playlist with its tracks, `type` and `provider` |
+| GET | `/api/playlist/{id}` | Playlist with tracks; `?provider=` |
+| POST | `/api/download/playlist` | Body: `playlist_id`, `provider`, plus the same options as album downloads |
 | POST | `/api/reverse/download` | YouTube → metadata flow |
 | GET | `/api/track/{id}/exists` | Duplicate check; supports `location` and optional `navidrome_library` |
 | GET | `/api/download/status/{track_id}` | Job status |

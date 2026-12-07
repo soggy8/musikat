@@ -212,3 +212,54 @@ class SpotifyService:
         except Exception as e:
             print(f"Error fetching album details: {e}")
             return None
+
+    def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
+        """Public playlist with all its tracks. Spotify's own editorial and algorithmic
+        playlists are not available to API apps, so those return None."""
+        try:
+            pl = self._call(
+                self.client.playlist, playlist_id,
+                fields="id,name,owner(display_name),images,external_urls",
+            )
+            tracks: List[Dict] = []
+            offset = 0
+            while offset < 2000:
+                page = self._call(self.client.playlist_items, playlist_id,
+                                  limit=50, offset=offset, additional_types=("track",))
+                for entry in page.get("items") or []:
+                    item = (entry or {}).get("track")
+                    # Skip episodes, local files and tracks removed from Spotify
+                    if not item or item.get("type") != "track" or not item.get("id") or item.get("is_local"):
+                        continue
+                    album = item.get("album") or {}
+                    images = album.get("images") or []
+                    tracks.append({
+                        "id": item["id"],
+                        "name": item["name"],
+                        "artists": [a["name"] for a in item["artists"]],
+                        "artist": ", ".join(a["name"] for a in item["artists"]),
+                        "album": album.get("name", ""),
+                        "album_id": album.get("id", ""),
+                        "duration_ms": item.get("duration_ms", 0),
+                        "external_url": (item.get("external_urls") or {}).get("spotify", ""),
+                        "preview_url": item.get("preview_url"),
+                        "album_art": images[0]["url"] if images else None,
+                        "release_date": album.get("release_date", ""),
+                    })
+                if not page.get("next"):
+                    break
+                offset += 50
+            images = pl.get("images") or []
+            return {
+                "id": pl["id"],
+                "name": pl.get("name", "Playlist"),
+                "artist": (pl.get("owner") or {}).get("display_name", ""),
+                "release_date": "",
+                "total_tracks": len(tracks),
+                "album_art": images[0]["url"] if images else None,
+                "external_url": (pl.get("external_urls") or {}).get("spotify", ""),
+                "tracks": tracks,
+            }
+        except Exception as e:
+            print(f"Error fetching Spotify playlist: {e}")
+            return None
