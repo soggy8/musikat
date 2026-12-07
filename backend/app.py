@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 import base64
+import hashlib
 import os
 import re
 import secrets
@@ -31,7 +32,8 @@ from utils.job_store import (
     reset_stale_inflight_jobs,
     upsert_job,
     get_job,
-    get_album_aggregate,
+    get_batch_aggregate,
+    prune_finished_jobs,
     record_completed_download,
     has_completed_download,
 )
@@ -131,6 +133,27 @@ init_jobs_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
+_pruned = prune_finished_jobs()
+if _pruned:
+    print(f"Removed {_pruned} finished download job(s) older than 30 days")
+
+
+def _remove_stale_temp_files(max_age_sec: int = 86400) -> None:
+    """Browser downloads nobody fetched (tab closed) and leftovers from crashed
+    downloads would otherwise stay in DOWNLOAD_DIR/temp forever."""
+    temp_dir = Path(config.DOWNLOAD_DIR) / "temp"
+    if not temp_dir.is_dir():
+        return
+    cutoff = time.time() - max_age_sec
+    for f in temp_dir.iterdir():
+        try:
+            if f.is_file() and f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError as e:
+            print(f"Could not remove stale temp file {f}: {e}")
+
+
+_remove_stale_temp_files()
 
 # CORS middleware (still useful for API endpoints)
 app.add_middleware(
@@ -768,7 +791,7 @@ def reverse_download_and_process(
                 'artists': [a.strip() for a in re.split(r"[;,]", artist) if a.strip()],
                 'album_artist': album_artist,
                 'album': album,
-                'track_number': int(md.get('track_number') or 1),
+                'track_number': int(md['track_number']) if str(md.get('track_number') or '').isdigit() else 1,
                 'release_date': (md.get('release_date') or '').strip(),
                 'album_art': album_art,
                 'duration_ms': 0,
@@ -860,7 +883,12 @@ def reverse_download(request: ReverseDownloadRequest):
         if dup:
             raise HTTPException(status_code=409, detail=dup)
 
-    job_id = f"yt-{abs(hash((request.youtube_url, request.spotify_track_id or '', location, provider))) % 10_000_000}"
+    # Stable across restarts (Python's hash() is randomized per process)
+    key = "|".join((request.youtube_url.strip(), request.spotify_track_id or "", location, provider))
+    job_id = "yt-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+    existing = get_job(job_id)
+    if existing and existing.get("status") in ("queued", "processing"):
+        raise HTTPException(status_code=409, detail="This download is already in progress.")
 
     upsert_job(
         job_id,
@@ -1133,28 +1161,24 @@ def resolve_link(request: LinkResolveRequest):
 
 @app.get("/api/download/album/status/{album_id}")
 def get_album_download_status(album_id: str):
-    album_job_id = f"album:{album_id}"
-    meta_job = get_job(album_job_id)
-
-    agg = get_album_aggregate(album_id, exclude_job_id=album_job_id)
-
+    """Progress of an album or playlist download (album_id is the batch id it was queued under)."""
+    meta_job = get_job(f"album:{album_id}") or get_job(f"playlist:{album_id}")
     if not meta_job:
-        # fallback: als iemand status opvraagt zonder dat album ooit gestart is
         raise HTTPException(status_code=404, detail="Album download not found")
 
     payload = meta_job.get("payload") or {}
-
+    track_ids = payload.get("track_ids") or []
+    agg = get_batch_aggregate(track_ids)
     return {
         "status": agg["status"],
         "album_name": payload.get("album_name"),
         "artist": payload.get("artist"),
-        "total_tracks": payload.get("total_tracks") or agg["total_tracks"],
+        "total_tracks": agg["total_tracks"],
         "completed_tracks": agg["completed_tracks"],
         "failed_tracks": agg["failed_tracks"],
         "current_track": agg["current_track"],
-        "track_ids": payload.get("track_ids") or [],
+        "track_ids": track_ids,
     }
-
 
 
 @app.get("/api/youtube/candidates/{track_id}")

@@ -71,3 +71,28 @@ def test_login_required_when_password_set(client: TestClient, monkeypatch) -> No
     assert client.get("/api/formats", headers={"Authorization": "Bearer s3cret"}).status_code == 200
     assert client.get("/api/health").status_code == 200
     assert client.get("/").status_code == 401
+
+
+def test_requeue_clears_previous_run():
+    from utils.job_store import get_job, upsert_job
+
+    upsert_job("rq", status="error", message="boom", error="boom", download_url="api/x", file_path="/tmp/x")
+    upsert_job("rq", status="queued", message="again")
+    job = get_job("rq")
+    assert job["error"] is None and job["download_url"] is None and job["file_path"] is None
+    upsert_job("rq", status="processing", message="go", file_path="/tmp/y")
+    upsert_job("rq", status="processing", message="still")
+    assert get_job("rq")["file_path"] == "/tmp/y"
+
+
+def test_batch_status_counts_only_this_run(client: TestClient) -> None:
+    from utils.job_store import upsert_job
+
+    upsert_job("old-track", status="completed", message="", album_id="b1")
+    upsert_job("t1", status="completed", message="", album_id="b1")
+    upsert_job("t2", status="processing", message="", album_id="b1")
+    upsert_job("playlist:b1", status="queued", message="", album_id="b1",
+               payload={"album_name": "P", "track_ids": ["t1", "t2"]})
+    data = client.get("/api/download/album/status/b1").json()
+    assert (data["total_tracks"], data["completed_tracks"], data["status"]) == (2, 1, "downloading")
+    assert data["current_track"] == "t2"

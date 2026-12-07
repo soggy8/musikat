@@ -2,7 +2,7 @@ import os
 import sqlite3
 import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import config
 
@@ -109,6 +109,9 @@ def upsert_job(
     payload: Optional[Dict[str, Any]] = None,
 ) -> None:
     now = _now_ms()
+    # A new run of a job (status "queued") must not inherit the previous run's file,
+    # download link, error or album; later updates keep what is already set.
+    keep = "download_jobs.{0}" if status != "queued" else "NULL"
     conn = _db()
     try:
         conn.execute("""
@@ -121,13 +124,13 @@ def upsert_job(
             stage=COALESCE(excluded.stage, download_jobs.stage),
             progress=COALESCE(excluded.progress, download_jobs.progress),
             message=excluded.message,
-            file_path=COALESCE(excluded.file_path, download_jobs.file_path),
-            download_url=COALESCE(excluded.download_url, download_jobs.download_url),
-            error=COALESCE(excluded.error, download_jobs.error),
-            album_id=COALESCE(excluded.album_id, download_jobs.album_id),
-            payload_json=COALESCE(excluded.payload_json, download_jobs.payload_json),
+            file_path=COALESCE(excluded.file_path, {file_path}),
+            download_url=COALESCE(excluded.download_url, {download_url}),
+            error=COALESCE(excluded.error, {error}),
+            album_id=COALESCE(excluded.album_id, {album_id}),
+            payload_json=COALESCE(excluded.payload_json, {payload_json}),
             updated_at_ms=excluded.updated_at_ms
-        """, (
+        """.format(**{c: keep.format(c) for c in ("file_path", "download_url", "error", "album_id", "payload_json")}), (
             job_id, status, stage, progress, message, file_path, download_url, error,
             album_id,
             json.dumps(payload) if payload is not None else None,
@@ -192,65 +195,48 @@ def get_job(job_id: str) -> Optional[Dict[str, Any]]:
     finally:
         conn.close()
 
-def get_album_track_jobs(album_id: str, *, exclude_job_id: Optional[str] = None) -> list[dict]:
+def get_batch_aggregate(job_ids: List[str]) -> dict:
+    """Progress of an album/playlist download, counted over the tracks queued in that run."""
+    if not job_ids:
+        return {"status": "completed", "total_tracks": 0, "completed_tracks": 0,
+                "failed_tracks": 0, "current_track": None}
     conn = _db()
     try:
-        sql = """
-        SELECT job_id, status, stage, progress, message, file_path, download_url, error, updated_at_ms
-        FROM download_jobs
-        WHERE album_id = ?
-        """
-        params = [album_id]
-        if exclude_job_id:
-            sql += " AND job_id <> ?"
-            params.append(exclude_job_id)
-
-        sql += " ORDER BY updated_at_ms DESC"
-        rows = conn.execute(sql, params).fetchall()
-        return [dict(r) for r in rows]
+        placeholders = ",".join("?" * len(job_ids))
+        rows = conn.execute(
+            f"SELECT job_id, status FROM download_jobs WHERE job_id IN ({placeholders}) "
+            "ORDER BY updated_at_ms DESC",
+            job_ids,
+        ).fetchall()
     finally:
         conn.close()
+    status_by_id = {r["job_id"]: r["status"] for r in rows}
+    completed = sum(1 for j in job_ids if status_by_id.get(j) == "completed")
+    failed = sum(1 for j in job_ids if status_by_id.get(j) == "error")
+    current = next((r["job_id"] for r in rows if r["status"] == "processing"), None)
+    total = len(job_ids)
+    return {
+        "status": "completed" if completed + failed >= total else "downloading",
+        "total_tracks": total,
+        "completed_tracks": completed,
+        "failed_tracks": failed,
+        "current_track": current,
+    }
 
 
-def get_album_aggregate(album_id: str, *, exclude_job_id: Optional[str] = None) -> dict:
+def prune_finished_jobs(max_age_days: float = 30) -> int:
+    """Delete finished jobs older than max_age_days so the table does not grow forever.
+
+    completed_track_downloads (the "already downloaded" record) is kept.
+    """
+    cutoff = _now_ms() - int(max_age_days * 86400 * 1000)
     conn = _db()
     try:
-        where = "album_id = ?"
-        params: list = [album_id]
-        if exclude_job_id:
-            where += " AND job_id <> ?"
-            params.append(exclude_job_id)
-
-        total = conn.execute(f"SELECT COUNT(*) AS n FROM download_jobs WHERE {where}", params).fetchone()["n"]
-        completed = conn.execute(
-            f"SELECT COUNT(*) AS n FROM download_jobs WHERE {where} AND status = 'completed'",
-            params,
-        ).fetchone()["n"]
-        failed = conn.execute(
-            f"SELECT COUNT(*) AS n FROM download_jobs WHERE {where} AND status = 'error'",
-            params,
-        ).fetchone()["n"]
-
-        current = conn.execute(
-            f"""
-            SELECT job_id
-            FROM download_jobs
-            WHERE {where} AND status NOT IN ('completed', 'error')
-            ORDER BY updated_at_ms DESC
-            LIMIT 1
-            """,
-            params,
-        ).fetchone()
-        current_track = current["job_id"] if current else None
-
-        status = "completed" if total > 0 and (completed + failed) >= total else "downloading"
-
-        return {
-            "status": status,
-            "total_tracks": total,
-            "completed_tracks": completed,
-            "failed_tracks": failed,
-            "current_track": current_track,
-        }
+        cur = conn.execute(
+            "DELETE FROM download_jobs WHERE status IN ('completed', 'error') AND updated_at_ms < ?",
+            (cutoff,),
+        )
+        conn.commit()
+        return cur.rowcount or 0
     finally:
         conn.close()
