@@ -27,6 +27,7 @@ TRACK = {
     "release_date": "2020-05-01",
     "genre": "Electro",
     "isrc": "USRC17607839",
+    "lyrics": "[00:01.00] La la",
 }
 
 
@@ -49,6 +50,7 @@ def test_mp3_tags(tmp_path):
     assert str(tags["TDRC"]) == "2020-05-01"
     assert str(tags["TCON"]) == "Electro"
     assert str(tags["TSRC"]) == "USRC17607839"
+    assert tags.getall("USLT")[0].text == "[00:01.00] La la"
 
 
 def test_flac_tags(tmp_path):
@@ -61,6 +63,7 @@ def test_flac_tags(tmp_path):
     assert tags["ALBUMARTIST"] == ["Various Artists"]
     assert tags["GENRE"] == ["Electro"]
     assert tags["ISRC"] == ["USRC17607839"]
+    assert tags["LYRICS"] == ["[00:01.00] La la"]
 
 
 def test_m4a_tags(tmp_path):
@@ -73,6 +76,7 @@ def test_m4a_tags(tmp_path):
     assert tags["\xa9day"] == ["2020-05-01"]
     assert tags["\xa9gen"] == ["Electro"]
     assert bytes(tags["----:com.apple.iTunes:ISRC"][0]) == b"USRC17607839"
+    assert tags["\xa9lyr"] == ["[00:01.00] La la"]
 
 
 @pytest.mark.parametrize("ext,codec,reader", [("opus", "libopus", OggOpus), ("ogg", "libvorbis", OggVorbis)])

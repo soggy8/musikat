@@ -85,6 +85,9 @@ AUDIO_QUALITY = os.getenv("AUDIO_QUALITY", "192")
 # Seconds to keep browser temp files after first serve (stray duplicate GETs then get 200 instead of 404)
 TEMP_FILE_CLEANUP_DELAY_SEC = int(os.getenv("TEMP_FILE_CLEANUP_DELAY_SEC", "60"))
 
+# Embed lyrics from LRCLIB (synced when available) into downloaded files
+LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
+
 # YouTube Configuration
 YOUTUBE_COOKIES_PATH = os.getenv("YOUTUBE_COOKIES_PATH", "")  # Path to YouTube cookies file (Netscape format) for yt-dlp
 

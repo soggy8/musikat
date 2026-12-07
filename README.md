@@ -16,7 +16,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 - Search **Deezer** or **Spotify** for tracks and albums
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
-- ID3 tagging (artist, album, cover art) via the metadata service
+- Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
 - Web UI with download queue and status polling
 - Background **library sync** (optional): scan Navidrome folders and align “already downloaded” state with the catalog
@@ -121,6 +121,7 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 |----------|-------------|
 | `DOWNLOAD_DIR` | Server temp/staging for downloads (default `./downloads`) |
 | `OUTPUT_FORMAT` / `AUDIO_QUALITY` | Default format and bitrate. `m4a` (default) keeps YouTube's original audio with no re-encoding; `mp3`, `opus` and `ogg` are re-encoded at `AUDIO_QUALITY` kbps (default `192`). YouTube audio is lossy, so `flac` only makes files bigger. |
+| `LYRICS_ENABLED` | Embed lyrics from LRCLIB in downloaded files (default `true`) |
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
 | `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
 | `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |

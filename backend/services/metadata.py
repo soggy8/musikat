@@ -1,7 +1,7 @@
 import base64
 import os
 import requests
-from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, APIC, TDRC, TRCK, TPOS, TCON, TSRC
+from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, APIC, TDRC, TRCK, TPOS, TCON, TSRC, USLT
 from mutagen.mp3 import MP3
 from mutagen.flac import FLAC, Picture
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
@@ -9,6 +9,8 @@ from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 from typing import Dict
 from pathlib import Path
+
+from services.lyrics import fetch_lyrics
 
 def _int(value) -> int:
     try:
@@ -32,6 +34,8 @@ class MetadataService:
         """Apply metadata and album art to audio file"""
         try:
             file_ext = Path(file_path).suffix.lower()
+            if 'lyrics' not in track_info:
+                track_info = {**track_info, 'lyrics': fetch_lyrics(track_info)}
 
             if file_ext == '.mp3':
                 return self._apply_mp3_metadata(file_path, track_info)
@@ -95,6 +99,8 @@ class MetadataService:
                 audio['TCON'] = TCON(encoding=3, text=track_info['genre'])
             if track_info.get('isrc'):
                 audio['TSRC'] = TSRC(encoding=3, text=track_info['isrc'])
+            if track_info.get('lyrics'):
+                audio.tags.setall('USLT', [USLT(encoding=3, lang='XXX', desc='', text=track_info['lyrics'])])
 
             # Add album art
             if track_info.get('album_art'):
@@ -140,6 +146,8 @@ class MetadataService:
                 audio['GENRE'] = track_info['genre']
             if track_info.get('isrc'):
                 audio['ISRC'] = track_info['isrc']
+            if track_info.get('lyrics'):
+                audio['LYRICS'] = track_info['lyrics']
 
             if track_info.get('album_art'):
                 art_bytes = self._download_album_art(track_info.get('album_art'))
@@ -195,6 +203,8 @@ class MetadataService:
                 audio['\xa9gen'] = [track_info['genre']]
             if track_info.get('isrc'):
                 audio['----:com.apple.iTunes:ISRC'] = [MP4FreeForm(track_info['isrc'].encode('utf-8'))]
+            if track_info.get('lyrics'):
+                audio['\xa9lyr'] = [track_info['lyrics']]
 
             # Album art
             art_url = track_info.get('album_art')
@@ -236,6 +246,8 @@ class MetadataService:
                 audio['GENRE'] = track_info['genre']
             if track_info.get('isrc'):
                 audio['ISRC'] = track_info['isrc']
+            if track_info.get('lyrics'):
+                audio['LYRICS'] = track_info['lyrics']
 
             art_bytes = self._download_album_art(track_info.get('album_art'))
             if art_bytes:
