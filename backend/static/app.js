@@ -1,4 +1,34 @@
 const METADATA_PROVIDER_STORAGE = 'musikat_metadata_provider';
+// Settings tab choices, remembered between visits
+const SETTINGS_STORAGE = {
+    location: 'musikat_download_location',
+    format: 'musikat_audio_format',
+    quality: 'musikat_audio_quality',
+    retry: 'musikat_auto_retry',
+};
+
+function loadSetting(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;  // storage blocked (private mode, policies)
+    }
+}
+
+function saveSetting(key, value) {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        // not fatal: the choice just won't be remembered
+    }
+}
+
+// Select `wanted` if the <select> has it, else `fallback`; returns the chosen value.
+function selectIfPresent(sel, wanted, fallback) {
+    const has = (v) => v != null && [...sel.options].some((o) => o.value === v && !o.disabled);
+    sel.value = has(wanted) ? wanted : fallback;
+    return sel.value;
+}
 
 // Safe for element text and for quoted attribute values.
 function escapeHtml(text) {
@@ -83,6 +113,13 @@ const pendingRetryByTrackId = new Map();
 function getDownloadMaxRetries() {
     const el = document.getElementById('autoRetryDownload');
     return el && el.checked ? 2 : 0;
+}
+
+function initRetrySetting() {
+    const el = document.getElementById('autoRetryDownload');
+    if (!el) return;
+    el.checked = loadSetting(SETTINGS_STORAGE.retry) === '1';
+    el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.retry, el.checked ? '1' : '0'));
 }
 
 /**
@@ -187,6 +224,11 @@ async function loadDownloadLocations() {
     }
     _downloadLocationRetryCount = 0;
 
+    if (!sel.dataset.persist) {
+        sel.dataset.persist = '1';
+        sel.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.location, sel.value));
+    }
+
     const applyLocalFallback = () => {
         sel.innerHTML =
             '<option value="local">My Downloads Folder (System)</option>';
@@ -230,12 +272,15 @@ async function loadDownloadLocations() {
                 errText ? errText.slice(0, 200) : '',
             );
         }
+        const previous = sel.value;
         sel.innerHTML = opts.join('');
-        if (libraries.length) {
-            sel.value = `navidrome:${encodeURIComponent(libraries[0].path)}`;
-        } else {
-            sel.value = 'local';
-        }
+        // Keep what the user picked (this runs again whenever Settings opens);
+        // first visit: the first Navidrome library, or browser downloads.
+        const firstLibrary = libraries.length ? `navidrome:${encodeURIComponent(libraries[0].path)}` : 'local';
+        // Before the first load the only option is the "Loading…" placeholder
+        const wanted = sel.dataset.loaded ? previous : loadSetting(SETTINGS_STORAGE.location);
+        selectIfPresent(sel, wanted, firstLibrary);
+        sel.dataset.loaded = '1';
     } catch (e) {
         console.warn('navidrome libraries:', e);
         applyLocalFallback();
@@ -276,30 +321,31 @@ async function loadFormatOptions() {
             defaultFormat = data.default_format || 'm4a';
             defaultQuality = data.default_quality || '192';
             
-            // Populate format dropdown
-            audioFormatSelect.innerHTML = availableFormats.map(fmt => 
-                `<option value="${fmt.value}" ${fmt.value === defaultFormat ? 'selected' : ''}>${fmt.label} - ${fmt.description}</option>`
+            audioFormatSelect.innerHTML = availableFormats.map(fmt =>
+                `<option value="${escapeHtml(fmt.value)}">${escapeHtml(fmt.label)} - ${escapeHtml(fmt.description)}</option>`
             ).join('');
-            
-            // Populate quality dropdown based on default format
-            updateQualityOptions(defaultFormat);
-            
-            // Update quality options when format changes
+            const format = selectIfPresent(audioFormatSelect, loadSetting(SETTINGS_STORAGE.format), defaultFormat);
+            updateQualityOptions(format);
+            selectIfPresent(audioQualitySelect, loadSetting(SETTINGS_STORAGE.quality), audioQualitySelect.value);
+
             audioFormatSelect.addEventListener('change', (e) => {
                 updateQualityOptions(e.target.value);
+                saveSetting(SETTINGS_STORAGE.format, e.target.value);
+                saveSetting(SETTINGS_STORAGE.quality, audioQualitySelect.value);
             });
+            audioQualitySelect.addEventListener('change', (e) => saveSetting(SETTINGS_STORAGE.quality, e.target.value));
         } else {
             const errorText = await response.text();
             console.error('Failed to load format options:', response.status, errorText);
             // Fallback to basic options
-            audioFormatSelect.innerHTML = '<option value="mp3">MP3</option>';
-            audioQualitySelect.innerHTML = '<option value="128">128 kbps</option>';
+            audioFormatSelect.innerHTML = '<option value="m4a">M4A</option>';
+            audioQualitySelect.innerHTML = '<option value="original">Original</option>';
         }
     } catch (err) {
         console.error('Error loading format options:', err);
         // Fallback to basic options
-        if (audioFormatSelect) audioFormatSelect.innerHTML = '<option value="mp3">MP3</option>';
-        if (audioQualitySelect) audioQualitySelect.innerHTML = '<option value="128">128 kbps</option>';
+        if (audioFormatSelect) audioFormatSelect.innerHTML = '<option value="m4a">M4A</option>';
+        if (audioQualitySelect) audioQualitySelect.innerHTML = '<option value="original">Original</option>';
     }
 }
 
@@ -323,7 +369,7 @@ function updateQualityOptions(selectedFormat) {
         audioQualitySelect.innerHTML = availableQualities
             .filter(qual => qual.value !== 'lossless') // Hide lossless for non-FLAC formats
             .map(qual => 
-                `<option value="${qual.value}" ${qual.value === currentQuality ? 'selected' : ''}>${qual.label} - ${qual.description}</option>`
+                `<option value="${escapeHtml(qual.value)}" ${qual.value === currentQuality ? 'selected' : ''}>${escapeHtml(qual.label)} - ${escapeHtml(qual.description)}</option>`
             ).join('');
     }
 }
@@ -334,6 +380,7 @@ function initializeFormatOptions() {
         loadFormatOptions();
         initMetadataProvider();
         loadDownloadLocations();
+        initRetrySetting();
     };
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', run);
@@ -401,8 +448,13 @@ document.getElementById('searchAlbums')?.addEventListener('click', () => {
     if (searchInput.value.trim()) handleSearch();
 });
 
+// Each search gets a number; a slower, older response must not replace newer results.
+let searchSeq = 0;
+
 async function handleSearch() {
     const query = searchInput.value.trim();
+    const seq = ++searchSeq;
+    const isCurrent = () => seq === searchSeq;
     
     if (!query) {
         showError('Please enter a search query');
@@ -423,9 +475,11 @@ async function handleSearch() {
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(errorDetail(data, 'Could not open this link'));
+            if (!isCurrent()) return;
             hideLoading();
             renderCollectionModal(data);
         } catch (err) {
+            if (!isCurrent()) return;
             hideLoading();
             showError(err.message);
         }
@@ -441,10 +495,12 @@ async function handleSearch() {
 
         try {
             const data = await reverseLookupYouTube(query);
+            if (!isCurrent()) return;
             hideLoading();
             showReverseResults(data);
             return;
         } catch (err) {
+            if (!isCurrent()) return;
             hideLoading();
             showError(`Reverse lookup failed: ${err.message}`);
             return;
@@ -459,14 +515,18 @@ async function handleSearch() {
     try {
         if (searchType === 'albums') {
             const albums = await searchAlbums(query);
+            if (!isCurrent()) return;
             displayAlbums(albums);
         } else {
             const tracks = await searchTracks(query);
+            if (!isCurrent()) return;
             await displayTracks(tracks);
         }
+        if (!isCurrent()) return;
         hideLoading();
         showResults();
     } catch (err) {
+        if (!isCurrent()) return;
         hideLoading();
         showError(`Search failed: ${err.message}`);
     }
@@ -1109,7 +1169,7 @@ function pollDownloadStatus(trackId, track) {
             status.track = track;
             activeDownloads.set(trackId, status);
 
-            const progress = status.progress !== undefined ? status.progress : getProgressFromStatus(status.status, status.message);
+            const progress = status.progress != null ? status.progress : getProgressFromStatus(status.status, status.message || '');
             updateStatusItem(trackId, status.status, status.message, progress);
 
                 if (status.status === 'completed' || status.status === 'error') {
@@ -1288,6 +1348,7 @@ function updateTrackToDownloaded(trackId) {
 }
 
 function formatDuration(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '–:––';
     const seconds = Math.floor(ms / 1000);
     const minutes = Math.floor(seconds / 60);
     const remainingSeconds = seconds % 60;
@@ -1489,6 +1550,11 @@ async function downloadAlbum() {
 }
 
 // Album modal event listeners
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!document.getElementById('albumModal').classList.contains('hidden')) hideAlbumModal();
+    if (!document.getElementById('candidateModal').classList.contains('hidden')) hideCandidateModal();
+});
 document.getElementById('albumModalClose')?.addEventListener('click', hideAlbumModal);
 document.getElementById('closeAlbumModal')?.addEventListener('click', hideAlbumModal);
 document.getElementById('downloadAlbumBtn')?.addEventListener('click', downloadAlbum);
