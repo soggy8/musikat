@@ -164,12 +164,17 @@ docker-compose ps
 - If Navidrome is on host: Use `host.docker.internal:4533` (Linux may need `172.17.0.1` instead)
 - If Navidrome is in Docker: Ensure both containers are on the same network
 
-### Permission errors with music directory
+### Permission errors with music directory / files owned by root
 
-Make sure the Docker container can write to the mounted volume:
+By default the container runs as root, so new files in your library belong to root. Set `PUID` and `PGID` (in `docker-compose.yml` under `environment:`, or in `backend/.env`) to the user that owns your music, which you can find with `id`:
+```yaml
+environment:
+  - PUID=1000
+  - PGID=1000
+```
+That user needs write access to the music folder. If earlier downloads were written as root, give them back once:
 ```bash
 sudo chown -R 1000:1000 /path/to/navidrome/music
-# Or adjust permissions as needed
 ```
 
 ### Build hangs at `apt-get install ffmpeg`

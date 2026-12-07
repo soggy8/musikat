@@ -122,6 +122,7 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `DOWNLOAD_DIR` | Server temp/staging for downloads (default `./downloads`) |
 | `OUTPUT_FORMAT` / `AUDIO_QUALITY` | Default format and bitrate. `m4a` (default) keeps YouTube's original audio with no re-encoding; `mp3`, `opus` and `ogg` are re-encoded at `AUDIO_QUALITY` kbps (default `192`). YouTube audio is lossy, so `flac` only makes files bigger. |
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
+| `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
 | `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |
 | `API_HOST` / `API_PORT` | Bind address |
 | `CORS_ORIGINS` | Comma-separated allowed origins |

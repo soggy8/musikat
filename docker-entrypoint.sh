@@ -15,4 +15,16 @@ case "${YTDLP_AUTO_UPDATE:-true}" in
     ;;
 esac
 
+# Run as PUID:PGID instead of root when set, so files written into the music
+# library belong to the same user as the rest of it (like linuxserver.io images).
+# Unset keeps the old behaviour (root) so existing root-owned libraries still work.
+if [ -n "${PUID:-}" ] && [ "$(id -u)" = "0" ]; then
+  PGID="${PGID:-$PUID}"
+  home=/home/musikat
+  mkdir -p "$home" "${DOWNLOAD_DIR:-./downloads}" /app/downloads
+  chown -R "$PUID:$PGID" "$home" "${DOWNLOAD_DIR:-./downloads}" /app/downloads
+  echo "Running as uid $PUID, gid $PGID"
+  exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups env HOME="$home" "$@"
+fi
+
 exec "$@"
