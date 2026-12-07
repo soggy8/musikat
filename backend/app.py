@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -354,6 +355,9 @@ def reverse_download(request: ReverseDownloadRequest):
         md = request.metadata or {}
         if not str(md.get("name") or md.get("title") or "").strip() or not str(md.get("artist") or "").strip():
             raise HTTPException(status_code=400, detail="Pick a catalog track, or enter at least an artist and a song title.")
+        date = str(md.get("release_date") or "").strip()
+        if date and not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", date):
+            raise HTTPException(status_code=400, detail="Release date must look like 2020, 2020-05 or 2020-05-17.")
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)  # validate Spotify configured if needed
 

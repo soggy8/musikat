@@ -69,28 +69,28 @@
             </div>
             <div id="reverseManualForm" class="reverse-manual hidden">
                 <div class="form-row">
-                    <label>Artist (required, separate by ;)</label>
+                    <label for="manualArtist">Artist (required, separate by ;)</label>
                     <input id="manualArtist" type="text" placeholder="Artist1; Artist2" />
                 </div>
                 <div class="form-row">
-                    <label>Song title (required)</label>
+                    <label for="manualName">Song title (required)</label>
                     <input id="manualName" type="text" placeholder="Song name" />
                 </div>
                 <div class="form-row">
-                    <label>Album artist</label>
+                    <label for="manualAlbumArtist">Album artist</label>
                     <input id="manualAlbumArtist" type="text" placeholder="Album artist" value="YouTube" />
                 </div>
                 <div class="form-row">
-                    <label>Album name</label>
+                    <label for="manualAlbum">Album name</label>
                     <input id="manualAlbum" type="text" placeholder="Album" value="YouTube" />
                 </div>
                 <div class="form-row">
-                    <label>Track number</label>
+                    <label for="manualTrackNumber">Track number</label>
                     <input id="manualTrackNumber" type="number" min="1" placeholder="1" />
                 </div>
                 <div class="form-row">
-                    <label>Release date (YYYY-MM-DD or YYYY)</label>
-                    <input id="manualReleaseDate" type="text" placeholder="2020-01-01" />
+                    <label for="manualReleaseDate">Release date (YYYY-MM-DD or YYYY)</label>
+                    <input id="manualReleaseDate" type="text" placeholder="2020-01-01" pattern="\d{4}(-\d{2}(-\d{2})?)?" />
                 </div>
                 <div class="reverse-actions">
                     <button id="reverseUseManual" class="btn btn-primary">Use this metadata</button>
@@ -154,7 +154,7 @@
             <div class="modal-content modal-large">
                 <div class="modal-header">
                     <h2 id="albumModalTitle">Album</h2>
-                    <button class="modal-close" id="albumModalClose">&times;</button>
+                    <button class="modal-close" id="albumModalClose" aria-label="Close">&times;</button>
                 </div>
                 <div class="modal-body">
                     <div id="albumDetails" class="album-details"></div>
@@ -173,7 +173,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h2>⚠️ Multiple Matches Found</h2>
-                <button class="modal-close" id="modalClose">&times;</button>
+                <button class="modal-close" id="modalClose" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <p class="modal-description">

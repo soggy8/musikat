@@ -73,3 +73,12 @@ def test_reverse_download_requires_metadata(monkeypatch):
     r = TestClient(app_module.app).post("/api/reverse/download",
                                         json={"youtube_url": "https://youtu.be/abcdefghijk", "metadata": {"name": "x"}})
     assert r.status_code == 400
+
+
+def test_reverse_download_rejects_a_bad_date():
+    from fastapi.testclient import TestClient
+
+    r = TestClient(app_module.app).post("/api/reverse/download", json={
+        "youtube_url": "https://youtu.be/abcdefghijk",
+        "metadata": {"name": "x", "artist": "y", "release_date": "next tuesday"}})
+    assert r.status_code == 400 and "Release date" in r.json()["detail"]
