@@ -124,7 +124,7 @@ def resolve_navidrome_library_path_optional(raw: Optional[str]) -> str:
 from services.youtube import YouTubeService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
-from utils.file_handler import get_download_path
+from utils.file_handler import get_download_path, sanitize_filename
 from utils.navidrome_library_sync import start_navidrome_library_sync_background
 
 app = FastAPI(title="Musikat API", version="1.1.0")
@@ -145,12 +145,17 @@ def _remove_stale_temp_files(max_age_sec: int = 86400) -> None:
     if not temp_dir.is_dir():
         return
     cutoff = time.time() - max_age_sec
-    for f in temp_dir.iterdir():
+    for f in temp_dir.rglob("*"):
         try:
             if f.is_file() and f.stat().st_mtime < cutoff:
                 f.unlink()
         except OSError as e:
             print(f"Could not remove stale temp file {f}: {e}")
+    for d in sorted((d for d in temp_dir.iterdir() if d.is_dir()), reverse=True):
+        try:
+            d.rmdir()  # only succeeds when empty
+        except OSError:
+            pass
 
 
 _remove_stale_temp_files()
@@ -205,18 +210,57 @@ def physical_track_file_exists(
     output_format: str,
     navidrome_library_path: Optional[str] = None,
 ) -> bool:
-    """True if an audio file for this track already exists at the target location."""
-    if location == "local":
-        root = get_download_path(track_info, config.DOWNLOAD_DIR, output_format)
-        if os.path.isfile(root):
-            return True
-        temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
-        temp_p = get_download_path(track_info, temp_dir, output_format)
-        return os.path.isfile(temp_p)
-    if location == "navidrome":
-        root = resolve_navidrome_library_path_optional(navidrome_library_path)
-        return navidrome_service.track_file_exists(track_info, output_format, root)
-    return False
+    """True if the track is already in the chosen Navidrome library.
+
+    Browser downloads ("local") end up on the user's computer, which the server
+    cannot see, so they never count as existing.
+    """
+    if location != "navidrome":
+        return False
+    root = resolve_navidrome_library_path_optional(navidrome_library_path)
+    return navidrome_service.track_file_exists(track_info, output_format, root)
+
+
+def _remove_empty_dir(path: str) -> None:
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass  # not empty or already gone
+
+
+# Picking a free file name and writing it must be one step, or two parallel jobs
+# for same-named tracks of one album could pick the same name.
+_library_write_lock = threading.Lock()
+
+
+def copy_into_library(src: str, track_info: dict, library_root: Optional[str]) -> Path:
+    """Copy a finished download into <library>/<Album artist>/<Album>/ and remove
+    the staged file. Copies to a hidden temp name first, so Navidrome never scans
+    a half-written file and a failed copy leaves nothing behind."""
+    ext = Path(src).suffix.lstrip(".")  # the real format yt-dlp produced
+    with _library_write_lock:
+        target = navidrome_service.get_target_path(track_info, ext, library_root)
+        partial = target.with_name(f".{target.name}.part")
+        try:
+            shutil.copy2(src, partial)
+            os.replace(partial, target)
+        except BaseException:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+            raise
+    os.remove(src)
+    _remove_empty_dir(os.path.dirname(src))
+    return target
+
+
+def job_temp_dir(job_id: str) -> str:
+    """Staging folder for one job. Separate per job, so two tracks with the same
+    artist and title downloading at once never write the same file."""
+    path = os.path.join(config.DOWNLOAD_DIR, "temp", sanitize_filename(job_id, "job"))
+    Path(path).mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def get_duplicate_download_reason(
@@ -364,21 +408,10 @@ def download_and_process(
         upsert_job(track_id, status="processing", message="Preparing download location...", stage="preparing",
                    progress=15)
 
-        # Determine download path based on location preference
-        if location == "navidrome":
-            # Download directly to Navidrome music directory with proper structure (Artist/Album/)
-            # First download to temp location, then copy to Navidrome directory
-            temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
-            Path(temp_dir).mkdir(parents=True, exist_ok=True)
-            download_path = get_download_path(track_info, temp_dir, output_format)
-            print(f"Downloading track {track_id} for Navidrome: {download_path}")
-        else:
-            # For local downloads: download to temp folder, then serve via browser download
-            # This allows each user's browser to save to their own Downloads folder
-            temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
-            Path(temp_dir).mkdir(parents=True, exist_ok=True)
-            download_path = get_download_path(track_info, temp_dir, output_format)
-            print(f"Downloading track {track_id} for local browser download: {download_path}")
+        # Download into a staging folder; Navidrome jobs are copied into the library
+        # afterwards, browser jobs are served from there.
+        download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)
+        print(f"Downloading track {track_id} ({location}): {download_path}")
 
         upsert_job(track_id,
                    status="processing",
@@ -454,17 +487,7 @@ def download_and_process(
                        progress=90)
 
             try:
-                # Get target path in Navidrome directory (extension matches chosen format, e.g. .flac)
-                target_path = navidrome_service.get_target_path(
-                    track_info, output_format, navidrome_library_path
-                )
-
-                # Copy file to Navidrome directory
-                shutil.copy2(download_result['file_path'], target_path)
-
-                # Clean up temp file
-                if os.path.exists(download_result['file_path']):
-                    os.remove(download_result['file_path'])
+                target_path = copy_into_library(download_result['file_path'], track_info, navidrome_library_path)
 
                 # Trigger Navidrome scan
                 navidrome_result = navidrome_service.finalize_track(str(target_path))
@@ -808,9 +831,7 @@ def reverse_download_and_process(
                    progress=20)
 
         # Determine download path
-        temp_dir = os.path.join(config.DOWNLOAD_DIR, "temp")
-        Path(temp_dir).mkdir(parents=True, exist_ok=True)
-        download_path = get_download_path(track_info, temp_dir, DEFAULT_FORMAT)
+        download_path = get_download_path(track_info, job_temp_dir(job_id), DEFAULT_FORMAT)
 
         upsert_job(job_id, status="processing", message="Downloading from YouTube...", stage="downloading", progress=40)
         download_result = youtube_service.download_by_video_id(video_id, download_path, DEFAULT_FORMAT)
@@ -827,12 +848,7 @@ def reverse_download_and_process(
             upsert_job(job_id, status="processing", message="Copying to Navidrome library...", stage="copying",
                        progress=90)
             try:
-                target_path = navidrome_service.get_target_path(
-                    track_info, DEFAULT_FORMAT, navidrome_library_path
-                )
-                shutil.copy2(download_result['file_path'], target_path)
-                if os.path.exists(download_result['file_path']):
-                    os.remove(download_result['file_path'])
+                target_path = copy_into_library(download_result['file_path'], track_info, navidrome_library_path)
 
                 navidrome_result = navidrome_service.finalize_track(str(target_path))
                 upsert_job(job_id,
@@ -1285,6 +1301,7 @@ def schedule_temp_cleanup(file_path: str) -> None:
             pass
         except OSError as e:
             print(f"Error cleaning up temp file {file_path}: {e}")
+        _remove_empty_dir(os.path.dirname(file_path))
 
     timer = threading.Timer(max(2, config.TEMP_FILE_CLEANUP_DELAY_SEC), remove)
     timer.daemon = True
@@ -1323,35 +1340,18 @@ def check_track_exists(
             return {"exists": False, "file_path": None}
 
         ext = resolve_format(format)
-        download_path = get_download_path(track_info, config.DOWNLOAD_DIR, ext)
-        temp_path = get_download_path(
-            track_info, os.path.join(config.DOWNLOAD_DIR, "temp"), ext
-        )
-
         if location == "local":
-            if os.path.isfile(download_path):
-                return {"exists": True, "file_path": download_path}
-            if os.path.isfile(temp_path):
-                return {"exists": True, "file_path": temp_path}
+            # Browser downloads are saved on the user's computer; the server can't see them
             return {"exists": False, "file_path": None}
 
-        # navidrome
         if navidrome_library:
-            root = resolve_navidrome_library_path_optional(navidrome_library)
-            if navidrome_service.track_file_exists(track_info, ext, root):
-                return {"exists": True, "file_path": None}
+            roots = [resolve_navidrome_library_path_optional(navidrome_library)]
         else:
             if has_completed_download(track_id, p):
                 return {"exists": True, "file_path": None}
-            for lib in config.NAVIDROME_MUSIC_PATHS_LIST:
-                if navidrome_service.track_file_exists(track_info, ext, lib):
-                    return {"exists": True, "file_path": None}
-        if os.path.isfile(download_path):
-            return {"exists": True, "file_path": download_path}
-        if os.path.isfile(temp_path):
-            return {"exists": True, "file_path": temp_path}
-
-        return {"exists": False, "file_path": None}
+            roots = config.NAVIDROME_MUSIC_PATHS_LIST
+        exists = any(navidrome_service.track_file_exists(track_info, ext, root) for root in roots)
+        return {"exists": exists, "file_path": None}
     except HTTPException:
         raise
     except Exception as e:

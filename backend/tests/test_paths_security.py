@@ -79,3 +79,16 @@ def test_file_endpoint_serves_staged_download(client, monkeypatch):
                download_url="api/download/file/tmp-job?filename=Artist%20-%20Song.m4a")
     r = client.get("/api/download/file/tmp-job", params={"filename": "Artist - Song.m4a"})
     assert r.status_code == 200 and r.content == b"audio"
+
+
+def test_copy_into_library_numbers_same_named_tracks(tmp_path):
+    info = {"name": "Intro", "artist": "A", "album": "B"}
+    names = []
+    for i in range(2):
+        src = tmp_path / f"stage{i}" / "A - Intro.m4a"
+        src.parent.mkdir()
+        src.write_bytes(b"x")
+        names.append(app_module.copy_into_library(str(src), info, str(tmp_path / "lib")).name)
+        assert not src.exists() and not src.parent.exists()
+    assert names == ["Intro.m4a", "Intro (1).m4a"]
+    assert not list((tmp_path / "lib").rglob(".*.part"))
