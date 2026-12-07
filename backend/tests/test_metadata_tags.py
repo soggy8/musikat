@@ -88,3 +88,49 @@ def test_ogg_tags(tmp_path, ext, codec, reader):
     assert tags["TITLE"] == ["Song"]
     assert tags["DISCNUMBER"] == ["2"]
     assert tags["ALBUMARTIST"] == ["Various Artists"]
+
+
+def test_only_jpeg_and_png_covers_are_embedded(monkeypatch):
+    from services import metadata
+
+    class Raw:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self, n, decode_content=True):
+            return self.data[:n]
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, data):
+            self.raw = Raw(data)
+
+    svc = metadata.MetadataService()
+    for data, ok in ((b"\xff\xd8\xff\xe0jpeg", True), (b"\x89PNG\r\n\x1a\npng", True),
+                     (b"RIFF\x00\x00\x00\x00WEBPVP8 ", False), (b"<html>error</html>", False)):
+        monkeypatch.setattr(metadata.requests, "get", lambda *a, _d=data, **k: Resp(_d))
+        assert (svc._download_album_art("https://img.example/x") is not None) is ok
+
+
+def test_youtube_cover_is_an_existing_jpeg_thumbnail(monkeypatch):
+    from services import youtube
+    from services.youtube import YouTubeService
+
+    existing = {"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg", "https://i.ytimg.com/vi/abcdefghijk/sddefault.jpg"}
+
+    class Head:
+        def __init__(self, url):
+            self.status_code = 200 if url in existing else 404
+
+    monkeypatch.setattr(youtube.requests, "head", lambda url, **k: Head(url))
+    info = {"id": "abcdefghijk", "thumbnails": [
+        {"url": "https://i.ytimg.com/vi/abcdefghijk/sddefault.jpg", "width": 640, "height": 480},
+        {"url": "https://i.ytimg.com/vi_webp/abcdefghijk/maxresdefault.webp", "width": 1280, "height": 720},
+        {"url": "https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg", "width": 1280, "height": 720},
+    ]}
+    # maxresdefault.jpg is listed but missing; the WebP is never used
+    assert YouTubeService._jpeg_thumbnail(info) == "https://i.ytimg.com/vi/abcdefghijk/sddefault.jpg"
+    existing.clear()
+    existing.add("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+    assert YouTubeService._jpeg_thumbnail(info) == "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"

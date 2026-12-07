@@ -82,3 +82,11 @@ def test_reverse_download_rejects_a_bad_date():
         "youtube_url": "https://youtu.be/abcdefghijk",
         "metadata": {"name": "x", "artist": "y", "release_date": "next tuesday"}})
     assert r.status_code == 400 and "Release date" in r.json()["detail"]
+
+
+def test_failed_tagging_is_reported(library, monkeypatch):
+    monkeypatch.setattr(app_module.youtube_service, "search_and_download", fake_download())
+    monkeypatch.setattr(clients.metadata_service, "apply_metadata", lambda *a: False)
+    app_module.download_and_process("p5", "navidrome", None, "m4a", None, "deezer", 0, str(library))
+    job = get_job("p5")
+    assert job["status"] == "completed" and "tags and cover could not be written" in job["message"]

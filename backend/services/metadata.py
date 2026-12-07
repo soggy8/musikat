@@ -28,10 +28,17 @@ def _number_tag(number, total) -> str:
     return f"{n}/{t}" if t >= n else str(n)
 
 
-def _image_mime(data: bytes) -> str:
+MAX_COVER_BYTES = 10 * 1024 * 1024
+
+
+def _image_mime(data: bytes) -> Optional[str]:
+    """MIME type for JPEG or PNG data; None for anything else (WebP, HTML error
+    pages), which cover tags in MP3/M4A files don't support."""
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
-    return "image/jpeg"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return None
 
 
 class MetadataService:
@@ -79,9 +86,17 @@ class MetadataService:
         if not url or not str(url).startswith(("http://", "https://")):
             return None
         try:
-            response = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
-            if response.status_code == 200 and response.content:
-                return response.content
+            response = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"}, stream=True)
+            if response.status_code != 200:
+                return None
+            data = response.raw.read(MAX_COVER_BYTES + 1, decode_content=True)
+            if len(data) > MAX_COVER_BYTES:
+                print(f"Album art too large, skipped: {url}")
+                return None
+            if _image_mime(data) is None:
+                print(f"Album art is not a JPEG or PNG image, skipped: {url}")
+                return None
+            return data
         except Exception as e:
             print(f"Error downloading album art: {e}")
         return None

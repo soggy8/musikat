@@ -32,6 +32,10 @@ from validation import (
 )
 
 
+# Added to the completion message when the file was saved but its tags were not
+TAGS_FAILED_NOTE = " (tags and cover could not be written; see the server log)"
+
+
 def remove_stale_temp_files(max_age_sec: int = 86400) -> None:
     """Browser downloads nobody fetched (tab closed) and leftovers from crashed
     downloads would otherwise stay in DOWNLOAD_DIR/temp forever."""
@@ -264,12 +268,12 @@ def download_and_process(
             return
 
         upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
-        metadata_service.apply_metadata(download_result['file_path'], track_info)
+        tagged = metadata_service.apply_metadata(download_result['file_path'], track_info)
         # Shown with the result so a likely wrong match can be checked
         note = (
             f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
             if download_result.get("low_confidence") else ""
-        )
+        ) + ("" if tagged else TAGS_FAILED_NOTE)
         _deliver(track_id, download_result['file_path'], track_info, location, navidrome_library_path,
                  note=note, record=(track_id, metadata_provider))
     except CatalogUnavailable as e:
@@ -349,8 +353,9 @@ def reverse_download_and_process(
             return
 
         upsert_job(job_id, status="processing", message="Applying metadata...", stage="tagging", progress=80)
-        metadata_service.apply_metadata(download_result['file_path'], track_info)
+        tagged = metadata_service.apply_metadata(download_result['file_path'], track_info)
         _deliver(job_id, download_result['file_path'], track_info, location, navidrome_library_path,
+                 note="" if tagged else TAGS_FAILED_NOTE,
                  record=(track_id, metadata_provider) if track_id else None)
     except CatalogUnavailable as e:
         _fail(job_id, str(e))

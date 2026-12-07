@@ -4,6 +4,8 @@ import os
 import re
 import math
 import shutil
+
+import requests
 from difflib import SequenceMatcher
 from typing import Optional, Dict, List, Any, Tuple
 import sys
@@ -662,6 +664,25 @@ class YouTubeService:
             print(f"Candidate {candidate['video_id']} is unavailable, trying the next match: {last_error}")
         return {"success": False, "error": last_error}
 
+    @staticmethod
+    def _jpeg_thumbnail(info: Dict) -> str:
+        """Largest JPEG thumbnail that actually exists. YouTube's default is WebP,
+        which MP3 and M4A cover tags don't support, and yt-dlp lists sizes without
+        checking them (maxresdefault is missing for many older videos)."""
+        thumbs = [t for t in (info.get('thumbnails') or []) if isinstance(t, dict) and t.get('url')]
+        jpegs = [t for t in thumbs if t['url'].split('?')[0].lower().endswith(('.jpg', '.jpeg'))]
+        jpegs.sort(key=lambda t: (t.get('preference') or 0, (t.get('width') or 0) * (t.get('height') or 0)), reverse=True)
+        candidates = [t['url'] for t in jpegs[:2]]
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(info.get("id") or "")):
+            candidates.append(f"https://i.ytimg.com/vi/{info['id']}/hqdefault.jpg")  # exists for every video
+        for url in candidates:
+            try:
+                if requests.head(url, timeout=5, allow_redirects=True).status_code == 200:
+                    return url
+            except requests.RequestException:
+                continue
+        return candidates[-1] if candidates else (info.get('thumbnail') or '')
+
     def extract_video_info(self, url_or_id: str) -> Dict:
         """Extract YouTube video metadata (no download).
 
@@ -685,13 +706,7 @@ class YouTubeService:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
 
-            thumbnails = info.get('thumbnails') or []
-            thumb_url = ''
-            if isinstance(thumbnails, list) and thumbnails:
-                # Pick the last (usually highest res)
-                thumb_url = (thumbnails[-1] or {}).get('url') or ''
-            if not thumb_url:
-                thumb_url = info.get('thumbnail') or ''
+            thumb_url = self._jpeg_thumbnail(info)
 
             return {
                 'success': True,
