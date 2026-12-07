@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   musikat:
     # To skip building, use the prebuilt image (amd64 and arm64, e.g. Raspberry Pi 4/5):
@@ -36,6 +34,9 @@ services:
       - API_HOST=0.0.0.0
       - API_PORT=${API_PORT:-8000}
       - NAVIDROME_MUSIC_PATH=/music
+      # Inside the mounted ./downloads volume, so download history (jobs.db) survives
+      # updates. Overrides DOWNLOAD_DIR from backend/.env, which is relative to /app/backend.
+      - DOWNLOAD_DIR=/app/downloads
       # If Navidrome is running in another container, use service name
       # If running on host, use host.docker.internal (or 172.17.0.1 on Linux)
       - NAVIDROME_API_URL=${NAVIDROME_API_URL:-http://host.docker.internal:4533}

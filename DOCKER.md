@@ -80,7 +80,7 @@ CORS_ORIGINS=http://localhost:8000
 
 The docker-compose.yml mounts:
 - **Navidrome music directory**: Maps your host Navidrome music folder to `/music` in the container
-- **Downloads directory**: Maps `./downloads` for temporary files (optional but recommended)
+- **Downloads directory**: Maps `./downloads` to `/app/downloads`: staging files and `jobs.db` (download history and "already downloaded" records), kept across container updates
 - **YouTube cookies file**: Optional, for bypassing YouTube bot detection (see below)
 
 ### YouTube Cookies Setup

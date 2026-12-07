@@ -28,7 +28,9 @@ COPY backend/ ./backend/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# Create downloads directory
+# Staging files and the job database (jobs.db). docker-compose.yml mounts a volume
+# here so download history survives container updates.
+ENV DOWNLOAD_DIR=/app/downloads
 RUN mkdir -p /app/downloads/temp
 
 # Expose port
@@ -37,6 +39,9 @@ EXPOSE 8000
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('API_PORT', '8000'), timeout=4)" || exit 1
 
 # Run the application. app.py reads API_HOST / API_PORT (default 8000)
 # from the environment or backend/.env.

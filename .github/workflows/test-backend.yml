@@ -28,6 +28,10 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
 
+      # The tagging tests create real audio files with ffmpeg (skipped without it)
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
