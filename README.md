@@ -124,6 +124,7 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
 | `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
 | `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | Optional login. When `AUTH_PASSWORD` is set, the web UI and API ask for this username (default `admin`) and password; API clients can also send `Authorization: Bearer <password>`. `/api/health` stays open. Set it if Musikat is reachable from outside your home network, since anyone who can open it can write files into your library. |
 | `API_HOST` / `API_PORT` | Bind address |
 | `CORS_ORIGINS` | Comma-separated allowed origins |
 

@@ -54,3 +54,20 @@ def test_search_invalid_provider(client: TestClient) -> None:
     )
     assert r.status_code == 400
     assert "provider" in r.json()["detail"].lower()
+
+
+def test_login_required_when_password_set(client: TestClient, monkeypatch) -> None:
+    import config
+
+    monkeypatch.setattr(config, "AUTH_USERNAME", "me")
+    monkeypatch.setattr(config, "AUTH_PASSWORD", "s3cret")
+
+    r = client.get("/api/formats")
+    assert r.status_code == 401
+    assert r.headers["www-authenticate"].startswith("Basic")
+    assert client.get("/api/formats", auth=("me", "wrong")).status_code == 401
+    assert client.get("/api/formats", auth=("other", "s3cret")).status_code == 401
+    assert client.get("/api/formats", auth=("me", "s3cret")).status_code == 200
+    assert client.get("/api/formats", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/").status_code == 401

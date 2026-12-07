@@ -3,11 +3,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from urllib.parse import quote, unquote
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 from typing import List, Optional, Dict
+import base64
 import os
 import re
+import secrets
 import sys
 import shutil
 from pathlib import Path
@@ -443,6 +445,44 @@ def download_and_process(
                    message=f"Error: {str(e)}",
                    progress=0
                    )
+
+
+AUTH_EXEMPT_PATHS = {"/api/health"}
+
+
+def _credentials_ok(header: str) -> bool:
+    """Check an Authorization header against AUTH_USERNAME / AUTH_PASSWORD."""
+    scheme, _, value = header.partition(" ")
+    scheme = scheme.lower()
+    password = config.AUTH_PASSWORD.encode()
+    if scheme == "bearer":
+        return secrets.compare_digest(value.strip().encode(), password)
+    if scheme != "basic":
+        return False
+    try:
+        user, _, pw = base64.b64decode(value.strip()).decode("utf-8").partition(":")
+    except Exception:
+        return False
+    user_ok = secrets.compare_digest(user.encode(), config.AUTH_USERNAME.encode())
+    pw_ok = secrets.compare_digest(pw.encode(), password)
+    return user_ok and pw_ok
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Optional HTTP Basic auth: on when AUTH_PASSWORD is set."""
+    if (
+        config.AUTH_PASSWORD
+        and request.method != "OPTIONS"  # CORS preflight never carries credentials
+        and request.url.path not in AUTH_EXEMPT_PATHS
+        and not _credentials_ok(request.headers.get("authorization", ""))
+    ):
+        return Response(
+            "Login required",
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="Musikat", charset="UTF-8"'},
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")

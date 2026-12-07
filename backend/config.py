@@ -88,6 +88,12 @@ TEMP_FILE_CLEANUP_DELAY_SEC = int(os.getenv("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # YouTube Configuration
 YOUTUBE_COOKIES_PATH = os.getenv("YOUTUBE_COOKIES_PATH", "")  # Path to YouTube cookies file (Netscape format) for yt-dlp
 
+# Optional login (HTTP Basic auth). When AUTH_PASSWORD is set, every page and API
+# call except /api/health needs AUTH_USERNAME / AUTH_PASSWORD. API clients can send
+# them as Basic auth, or the password alone as "Authorization: Bearer <password>".
+AUTH_USERNAME = os.getenv("AUTH_USERNAME", "admin")
+AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "")
+
 # API Configuration
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", "8000"))
