@@ -20,7 +20,7 @@ class FakeClient:
         self.total = total
         self.calls = []
 
-    def search(self, q, type, limit, offset, market):
+    def search(self, q, type, limit, offset, market=None):
         if limit > SEARCH_PAGE_SIZE:
             raise RuntimeError("http status: 400 - Invalid limit")
         self.calls.append((limit, offset))

@@ -14,6 +14,8 @@ DEFAULT_METADATA_PROVIDER = _raw_provider if _raw_provider in ("deezer", "spotif
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET", "")
 SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", "http://localhost:8000/callback")
+# Optional two-letter country code: only show tracks playable there. Empty = all markets.
+SPOTIFY_MARKET = os.getenv("SPOTIFY_MARKET", "").strip().upper()
 
 # Navidrome Configuration
 # Multiple libraries: set NAVIDROME_MUSIC_PATHS to a comma- or newline-separated list of absolute paths.
@@ -108,5 +110,9 @@ CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1
 # Create directories if they don't exist
 Path(DOWNLOAD_DIR).mkdir(parents=True, exist_ok=True)
 for _nav_root in NAVIDROME_MUSIC_PATHS_LIST:
-    Path(_nav_root).mkdir(parents=True, exist_ok=True)
+    try:
+        Path(_nav_root).mkdir(parents=True, exist_ok=True)
+    except OSError as _e:
+        # A missing or read-only library mount should not stop the app (local downloads still work)
+        print(f"Warning: cannot create Navidrome library folder {_nav_root}: {_e}")
 

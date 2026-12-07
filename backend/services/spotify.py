@@ -64,9 +64,10 @@ class SpotifyService:
         offset = 0
         while len(items) < limit:
             page_size = min(SEARCH_PAGE_SIZE, limit - len(items))
+            kwargs = {"market": config.SPOTIFY_MARKET} if config.SPOTIFY_MARKET else {}
             results = self._call(
                 self.client.search, q=query, type=search_type,
-                limit=page_size, offset=offset, market='MX',
+                limit=page_size, offset=offset, **kwargs,
             )
             page = results[key]
             batch = page.get("items") or []
@@ -150,10 +151,8 @@ class SpotifyService:
         try:
             album = self._call(self.client.album, album_id)
 
-            # Get all tracks from the album (handle pagination for albums with >50 tracks)
-            tracks = []
-            for item in album["tracks"]["items"]:
-                tracks.append({
+            def album_track(item: Dict) -> Dict:
+                return {
                     "id": item["id"],
                     "name": item["name"],
                     "artists": [artist["name"] for artist in item["artists"]],
@@ -167,36 +166,17 @@ class SpotifyService:
                     "preview_url": item.get("preview_url"),
                     "album_art": album["images"][0]["url"] if album["images"] else None,
                     "release_date": album.get("release_date", ""),
-                })
-            offset = len(tracks)
-            if album["tracks"].get("next"):
-                while True:
-                    next_page = self._call(self.client.album_tracks, album_id, limit=50, offset=offset)
-                    if not next_page["items"]:
-                        break
-                    for item in next_page["items"]:
-                        tracks.append({
-                            "id": item["id"],
-                            "name": item["name"],
-                            "artists": [artist["name"] for artist in item["artists"]],
-                            "artist": ", ".join([artist["name"] for artist in item["artists"]]),
-                            "album": album["name"],
-                            "album_id": album["id"],
-                            "duration_ms": item["duration_ms"],
-                            "track_number": item["track_number"],
-                            "disc_number": item.get("disc_number", 1),
-                    "disc_number": item.get("disc_number", 1),
-                            "external_url": item["external_urls"]["spotify"],
-                            "preview_url": item.get("preview_url"),
-                            "album_art": album["images"][0]["url"] if album["images"] else None,
-                            "release_date": album.get("release_date", ""),
-                        })
-                    if not next_page.get("next"):
-                        break
-                    offset += 50
-                    if offset >= 1000:
-                        print(f"Warning: Stopped pagination at 1000 tracks for album {album_id}")
-                        break
+                }
+
+            page = album["tracks"]
+            raw = list(page.get("items") or [])
+            while page.get("next") and len(raw) < 1000:
+                page = self._call(self.client.album_tracks, album_id, limit=50, offset=len(raw))
+                if not page.get("items"):
+                    break
+                raw.extend(page["items"])
+            # Tracks removed from Spotify come back as null or without an id
+            tracks = [album_track(item) for item in raw if item and item.get("id")]
 
             return {
                 "id": album["id"],

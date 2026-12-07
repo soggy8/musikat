@@ -85,6 +85,7 @@ Copy `backend/env.example` to `backend/.env` and adjust.
 | `DEFAULT_METADATA_PROVIDER` | `deezer` (default) or `spotify` |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Required if you use Spotify in the UI |
 | `SPOTIFY_REDIRECT_URI` | OAuth redirect (default `http://localhost:8000/callback`) |
+| `SPOTIFY_MARKET` | Optional two-letter country code; only show Spotify tracks playable there (default: all) |
 
 ### Navidrome — one or multiple library folders
 
@@ -123,6 +124,7 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `DOWNLOAD_DIR` | Server temp/staging for downloads (default `./downloads`) |
 | `OUTPUT_FORMAT` / `AUDIO_QUALITY` | Default format and bitrate. `m4a` (default) keeps YouTube's original audio with no re-encoding; `mp3`, `opus` and `ogg` are re-encoded at `AUDIO_QUALITY` kbps (default `192`). YouTube audio is lossy, so `flac` only makes files bigger. |
 | `LYRICS_ENABLED` | Embed lyrics from LRCLIB in downloaded files (default `true`) |
+| `MAX_CONCURRENT_DOWNLOADS` | Downloads that run at the same time; the rest wait in a queue (default `2`) |
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
 | `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
 | `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |
