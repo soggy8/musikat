@@ -188,7 +188,14 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', path='app.js') }}"></script>
+    <!-- Plain scripts sharing one global scope; order matters, main.js last. -->
+    <script src="{{ url_for('static', path='js/core.js') }}"></script>
+    <script src="{{ url_for('static', path='js/settings.js') }}"></script>
+    <script src="{{ url_for('static', path='js/search.js') }}"></script>
+    <script src="{{ url_for('static', path='js/reverse.js') }}"></script>
+    <script src="{{ url_for('static', path='js/downloads.js') }}"></script>
+    <script src="{{ url_for('static', path='js/collections.js') }}"></script>
+    <script src="{{ url_for('static', path='js/main.js') }}"></script>
 </body>
 </html>
 

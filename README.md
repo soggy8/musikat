@@ -187,7 +187,7 @@ musikat/
 │   ├── config.py
 │   ├── requirements.txt
 │   ├── env.example
-│   ├── static/              # app.js, styles.css
+│   ├── static/              # styles.css, js/ (frontend, one file per feature)
 │   ├── templates/           # index.html
 │   ├── services/            # deezer, spotify, youtube, metadata, navidrome
 │   ├── utils/               # file_handler, job_store, navidrome_library_sync
