@@ -1,9 +1,12 @@
+import base64
 import os
 import requests
 from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, APIC, TDRC, TRCK, TPOS, TCON, TSRC
 from mutagen.mp3 import MP3
 from mutagen.flac import FLAC, Picture
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+from mutagen.oggopus import OggOpus
+from mutagen.oggvorbis import OggVorbis
 from typing import Dict
 from pathlib import Path
 
@@ -36,6 +39,8 @@ class MetadataService:
                 return self._apply_flac_metadata(file_path, track_info)
             elif file_ext == '.m4a':
                 return self._apply_m4a_metadata(file_path, track_info)
+            elif file_ext in ('.opus', '.ogg'):
+                return self._apply_ogg_metadata(file_path, track_info)
             else:
                 print(f"Metadata tagging not supported for {file_ext}")
                 return False
@@ -207,3 +212,42 @@ class MetadataService:
             print(f"Error applying M4A metadata: {e}")
             return False
 
+    def _apply_ogg_metadata(self, file_path: str, track_info: Dict) -> bool:
+        """Apply Vorbis comments to Opus or Ogg Vorbis files."""
+        try:
+            try:
+                audio = OggOpus(file_path)
+            except Exception:
+                audio = OggVorbis(file_path)
+
+            audio['TITLE'] = track_info.get('name', '')
+            audio['ARTIST'] = track_info.get('artist', '')
+            audio['ALBUM'] = track_info.get('album', '')
+            audio['TRACKNUMBER'] = str(_int(track_info.get('track_number')) or 1)
+            audio['DISCNUMBER'] = str(_int(track_info.get('disc_number')) or 1)
+            if _int(track_info.get('total_tracks')):
+                audio['TRACKTOTAL'] = str(_int(track_info['total_tracks']))
+            album_artist = track_info.get('album_artist')
+            if isinstance(album_artist, str) and album_artist.strip():
+                audio['ALBUMARTIST'] = album_artist.replace(',', ';').split(';')[0].strip()
+            if track_info.get('release_date'):
+                audio['DATE'] = str(track_info['release_date'])[:10]
+            if track_info.get('genre'):
+                audio['GENRE'] = track_info['genre']
+            if track_info.get('isrc'):
+                audio['ISRC'] = track_info['isrc']
+
+            art_bytes = self._download_album_art(track_info.get('album_art'))
+            if art_bytes:
+                picture = Picture()
+                picture.type = 3
+                picture.mime = 'image/jpeg'
+                picture.data = art_bytes
+                audio['METADATA_BLOCK_PICTURE'] = [base64.b64encode(picture.write()).decode('ascii')]
+
+            audio.save()
+            return True
+
+        except Exception as e:
+            print(f"Error applying Ogg metadata: {e}")
+            return False

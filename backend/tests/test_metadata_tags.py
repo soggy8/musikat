@@ -9,6 +9,8 @@ import pytest
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
+from mutagen.oggvorbis import OggVorbis
 
 from services.metadata import MetadataService
 
@@ -71,3 +73,14 @@ def test_m4a_tags(tmp_path):
     assert tags["\xa9day"] == ["2020-05-01"]
     assert tags["\xa9gen"] == ["Electro"]
     assert bytes(tags["----:com.apple.iTunes:ISRC"][0]) == b"USRC17607839"
+
+
+@pytest.mark.parametrize("ext,codec,reader", [("opus", "libopus", OggOpus), ("ogg", "libvorbis", OggVorbis)])
+def test_ogg_tags(tmp_path, ext, codec, reader):
+    f = tmp_path / f"a.{ext}"
+    _silence(f, ["-c:a", codec])
+    assert MetadataService().apply_metadata(str(f), dict(TRACK))
+    tags = reader(f)
+    assert tags["TITLE"] == ["Song"]
+    assert tags["DISCNUMBER"] == ["2"]
+    assert tags["ALBUMARTIST"] == ["Various Artists"]
