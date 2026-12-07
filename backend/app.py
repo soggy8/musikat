@@ -375,6 +375,53 @@ class DownloadStatusResponse(BaseModel):
     file_path: Optional[str] = None
 
 
+def _fail(job_id: str, message: str) -> None:
+    """Mark a job failed and remove whatever it staged (partial downloads, .part files)."""
+    upsert_job(job_id, status="error", message=message, progress=0)
+    shutil.rmtree(os.path.join(config.DOWNLOAD_DIR, "temp", sanitize_filename(job_id, "job")), ignore_errors=True)
+
+
+def _deliver(
+    job_id: str,
+    file_path: str,
+    track_info: Dict,
+    location: str,
+    navidrome_library_path: Optional[str],
+    note: str = "",
+    record: Optional[tuple] = None,
+) -> None:
+    """Last step of every download: copy into the Navidrome library, or keep the
+    staged file for the browser to fetch. record = (track_id, provider) to remember
+    as downloaded."""
+    if location != "navidrome":
+        filename = quote(os.path.basename(file_path), safe="")
+        upsert_job(job_id, status="completed", message="Track ready for download" + note,
+                   file_path=file_path, download_url=f"api/download/file/{quote(job_id, safe='')}?filename={filename}",
+                   stage="completed", progress=100)
+        return
+
+    upsert_job(job_id, status="processing", message="Copying to Navidrome library...", stage="copying", progress=90)
+    try:
+        target_path = copy_into_library(file_path, track_info, navidrome_library_path)
+    except Exception as e:
+        _fail(job_id, f"Failed to copy to Navidrome: {e}")
+        return
+    scan = navidrome_service.finalize_track(str(target_path))
+    message = (
+        "Track successfully added to Navidrome library"
+        if scan.get("success")
+        else f"Track added to library, but the Navidrome scan failed: {scan.get('error', '')}"
+    )
+    upsert_job(job_id, status="completed", message=message + note, file_path=str(target_path),
+               stage="completed", progress=100)
+    if record and record[0]:
+        record_completed_download(*record)
+
+
+def _metadata_service_for(provider: str):
+    return deezer_service if provider == "deezer" else spotify_service
+
+
 def download_and_process(
     track_id: str,
     location: str = "local",
@@ -385,39 +432,22 @@ def download_and_process(
     max_retries: int = 0,
     navidrome_library_path: Optional[str] = None,
 ):
-    """Background task to download and process a track.
+    """Worker: look up a catalog track, find and download it from YouTube, tag it, deliver it.
 
     navidrome_library_path: resolved absolute root when location is navidrome (must be allowlisted).
     """
     output_format = output_format or DEFAULT_FORMAT
     audio_quality = audio_quality or config.AUDIO_QUALITY
-    
     try:
-        svc = deezer_service if metadata_provider == "deezer" else spotify_service
+        svc = _metadata_service_for(metadata_provider)
         if svc is None:
-            upsert_job(
-                track_id,
-                status="error",
-                message="Spotify is not configured",
-                progress=0,
-            )
+            _fail(track_id, "Spotify is not configured")
             return
 
-        upsert_job(
-            track_id,
-            status="processing",
-            message="Fetching track info...",
-            stage="fetching",
-            progress=10,
-        )
-
+        upsert_job(track_id, status="processing", message="Fetching track info...", stage="fetching", progress=10)
         track_info = svc.get_track_details(track_id)
         if not track_info:
-            upsert_job(track_id,
-                       status="error",
-                       message="Could not fetch track information",
-                       progress=0
-                       )
+            _fail(track_id, "Could not fetch track information")
             return
 
         if location == "navidrome" and physical_track_file_exists(
@@ -428,141 +458,41 @@ def download_and_process(
             record_completed_download(track_id, metadata_provider)
             return
 
-        upsert_job(track_id, status="processing", message="Preparing download location...", stage="preparing",
-                   progress=15)
-
-        # Download into a staging folder; Navidrome jobs are copied into the library
-        # afterwards, browser jobs are served from there.
         download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)
         print(f"Downloading track {track_id} ({location}): {download_path}")
 
-        upsert_job(track_id,
-                   status="processing",
-                   message="Searching YouTube and downloading...",
-                   stage="downloading",
-                   progress=30)
-
-        extra = _clamp_download_retries(max_retries)
-        max_attempts = 1 + extra
-        download_result = None
-        last_err = "Unknown error"
+        max_attempts = 1 + _clamp_download_retries(max_retries)
+        download_result: Dict = {}
         for attempt in range(max_attempts):
             if attempt > 0:
                 delay_sec = min(8, 2 ** (attempt - 1))
-                upsert_job(
-                    track_id,
-                    status="processing",
-                    message=f"Download failed, retrying in {delay_sec}s (attempt {attempt + 1}/{max_attempts})...",
-                    stage="downloading",
-                    progress=30,
-                )
+                upsert_job(track_id, status="processing", stage="downloading", progress=30,
+                           message=f"Download failed, retrying in {delay_sec}s (attempt {attempt + 1}/{max_attempts})...")
                 time.sleep(delay_sec)
-                upsert_job(
-                    track_id,
-                    status="processing",
-                    message="Searching YouTube and downloading...",
-                    stage="downloading",
-                    progress=30,
-                )
+            upsert_job(track_id, status="processing", message="Searching YouTube and downloading...",
+                       stage="downloading", progress=30)
             download_result = youtube_service.search_and_download(
-                track_info['name'],
-                track_info['artist'],
-                download_path,
-                track_info,
-                video_id,
-                output_format,
-                audio_quality,
+                track_info['name'], track_info['artist'], download_path, track_info,
+                video_id, output_format, audio_quality,
             )
             if download_result.get("success"):
                 break
-            last_err = download_result.get("error", "Unknown error")
-
-        if not download_result or not download_result.get("success"):
-            upsert_job(
-                track_id,
-                status="error",
-                message=f"Download failed: {last_err}",
-                progress=0,
-            )
+        if not download_result.get("success"):
+            _fail(track_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
             return
 
-        upsert_job(track_id,
-                   status="processing",
-                   message="Applying metadata...",
-                   stage="tagging",
-                   progress=85)
-
-        # Apply metadata to downloaded file
+        upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
         metadata_service.apply_metadata(download_result['file_path'], track_info)
         # Shown with the result so a likely wrong match can be checked
-        match_note = (
+        note = (
             f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
             if download_result.get("low_confidence") else ""
         )
-
-        # Handle completion based on location
-        if location == "navidrome":
-            # Copy to Navidrome music directory with proper structure (Artist/Album/)
-            upsert_job(track_id,
-                       status="processing",
-                       message="Copying to Navidrome library...",
-                       stage="copying",
-                       progress=90)
-
-            try:
-                target_path = copy_into_library(download_result['file_path'], track_info, navidrome_library_path)
-
-                # Trigger Navidrome scan
-                navidrome_result = navidrome_service.finalize_track(str(target_path))
-
-                if navidrome_result.get('success'):
-                    upsert_job(track_id,
-                               status="completed",
-                               message="Track successfully added to Navidrome library" + match_note,
-                               file_path=str(target_path),
-                               stage="completed",
-                               progress=100
-                               )
-                    record_completed_download(track_id, metadata_provider)
-
-                else:
-                    upsert_job(track_id,
-                               status="completed",
-                               message=f"Track added to library, but the Navidrome scan failed: {navidrome_result.get('error', '')}" + match_note,
-                               file_path=str(target_path),
-                               stage="completed",
-                               progress=100
-                               )
-                    record_completed_download(track_id, metadata_provider)
-
-            except Exception as e:
-                upsert_job(track_id,
-                           status="error",
-                           message=f"Failed to copy to Navidrome: {str(e)}",
-                           progress=0
-                           )
-        else:
-            # For local downloads, provide download URL for browser to handle
-            # The file is ready, browser will download it to user's Downloads folder
-            filename = os.path.basename(download_result['file_path'])
-            # URL encode the filename to handle special characters (use query parameter)
-            encoded_filename = quote(filename, safe='')
-            download_url = f"api/download/file/{track_id}?filename={encoded_filename}"
-            upsert_job(track_id,
-                       status="completed",
-                       message="Track ready for download" + match_note,
-                       file_path=download_result['file_path'],
-                       download_url=download_url,  # URL to trigger browser download
-                       stage="completed",
-                       progress=100
-                       )
-
+        _deliver(track_id, download_result['file_path'], track_info, location, navidrome_library_path,
+                 note=note, record=(track_id, metadata_provider))
     except Exception as e:
-        upsert_job(track_id,
-                   status="error",
-                   message=f"Error: {str(e)}",
-                   progress=0
-                   )
+        traceback.print_exc()
+        _fail(track_id, f"Error: {e}")
 
 
 AUTH_EXEMPT_PATHS = {"/api/health"}
@@ -783,6 +713,34 @@ def download_track(request: DownloadRequest):
     }
 
 
+def manual_track_info(md: Dict, job_id: str, yt_info: Dict) -> Dict:
+    """Track info from the manual metadata form (validated in the endpoint)."""
+    def text(key: str, *alts: str) -> str:
+        for k in (key, *alts):
+            v = md.get(k)
+            if v is not None and str(v).strip():
+                return str(v).strip()
+        return ""
+
+    artist = text("artist")
+    track_number = text("track_number")
+    return {
+        'id': job_id,
+        'name': text("name", "title"),
+        'artist': artist,
+        'artists': [a.strip() for a in re.split(r"[;,]", artist) if a.strip()],
+        'album_artist': text("album_artist") or "YouTube",
+        'album': text("album", "album_name") or "YouTube",
+        'track_number': int(track_number) if track_number.isdigit() else 1,
+        'release_date': text("release_date"),
+        # The video thumbnail stands in for a cover
+        'album_art': yt_info.get('thumbnail') or None,
+        'duration_ms': int((yt_info.get('duration') or 0) * 1000),
+        'external_url': yt_info.get('webpage_url') or '',
+        'preview_url': None,
+    }
+
+
 def reverse_download_and_process(
     job_id: str,
     youtube_url: str,
@@ -792,122 +750,55 @@ def reverse_download_and_process(
     metadata_provider: str = "deezer",
     navidrome_library_path: Optional[str] = None,
 ):
-    """Background task: download a specific YouTube URL and tag using catalog or manual metadata."""
+    """Worker: download a specific YouTube video and tag it with a catalog track or manual metadata."""
     try:
         upsert_job(job_id, status="processing", message="Extracting YouTube info...", stage="fetching", progress=10)
-
         yt_info = youtube_service.extract_video_info(youtube_url)
         if not yt_info.get('success'):
-            upsert_job(job_id, status="error",
-                       message=f"Failed to read YouTube URL: {yt_info.get('error', 'Unknown error')}", progress=0)
+            _fail(job_id, f"Failed to read YouTube URL: {yt_info.get('error', 'Unknown error')}")
             return
-
         video_id = yt_info.get('video_id')
         if not video_id:
-            upsert_job(job_id, status="error", message="Could not determine YouTube video id", progress=0)
+            _fail(job_id, "Could not determine YouTube video id")
             return
 
-        track_info: Optional[Dict] = None
         if track_id:
-            svc = deezer_service if metadata_provider == "deezer" else spotify_service
+            svc = _metadata_service_for(metadata_provider)
             if svc is None:
-                upsert_job(job_id, status="error", message="Spotify is not configured", progress=0)
+                _fail(job_id, "Spotify is not configured")
                 return
-            upsert_job(job_id, status="processing", message="Fetching track info...", stage="fetching",
-                       progress=20)
+            upsert_job(job_id, status="processing", message="Fetching track info...", stage="fetching", progress=20)
             track_info = svc.get_track_details(track_id)
             if not track_info:
-                upsert_job(job_id, status="error", message="Could not fetch track information", progress=0)
+                _fail(job_id, "Could not fetch track information")
                 return
         else:
-            # Validate manual metadata (name + artist required)
-            md = metadata or {}
-            name = (md.get('name') or md.get('title') or '').strip()
-            artist = (md.get('artist') or '').strip()
-            if not name or not artist:
-                upsert_job(job_id, status="error", message="Manual metadata requires 'name' (song title) and 'artist'",
-                           progress=0)
-                return
-
-            # Default album/album_artist to "YouTube" if not provided
-            album_artist = (md.get('album_artist') or '').strip() or "YouTube"
-            album = (md.get('album') or md.get('album_name') or '').strip() or "YouTube"
-
-            # If user didn't provide album art, use YouTube thumbnail
-            album_art = md.get('album_art') or yt_info.get('thumbnail') or None
-
-            track_info = {
-                'id': job_id,
-                'name': name,
-                'artist': artist,
-                'artists': [a.strip() for a in re.split(r"[;,]", artist) if a.strip()],
-                'album_artist': album_artist,
-                'album': album,
-                'track_number': int(md['track_number']) if str(md.get('track_number') or '').isdigit() else 1,
-                'release_date': (md.get('release_date') or '').strip(),
-                'album_art': album_art,
-                'duration_ms': 0,
-                'external_url': yt_info.get('webpage_url') or youtube_url,
-                'preview_url': None,
-            }
-
-        upsert_job(job_id, status="processing", message="Preparing download location...", stage="preparing",
-                   progress=20)
-
-        # Determine download path
-        download_path = get_download_path(track_info, job_temp_dir(job_id), DEFAULT_FORMAT)
+            track_info = manual_track_info(metadata or {}, job_id, yt_info)
 
         upsert_job(job_id, status="processing", message="Downloading from YouTube...", stage="downloading", progress=40)
+        download_path = get_download_path(track_info, job_temp_dir(job_id), DEFAULT_FORMAT)
         download_result = youtube_service.download_by_video_id(video_id, download_path, DEFAULT_FORMAT)
         if not download_result.get('success'):
-            upsert_job(job_id, status="error",
-                       message=f"Download failed: {download_result.get('error', 'Unknown error')}", progress=0)
+            _fail(job_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
             return
 
         upsert_job(job_id, status="processing", message="Applying metadata...", stage="tagging", progress=80)
         metadata_service.apply_metadata(download_result['file_path'], track_info)
-
-        # Handle completion based on location
-        if location == "navidrome":
-            upsert_job(job_id, status="processing", message="Copying to Navidrome library...", stage="copying",
-                       progress=90)
-            try:
-                target_path = copy_into_library(download_result['file_path'], track_info, navidrome_library_path)
-
-                navidrome_result = navidrome_service.finalize_track(str(target_path))
-                upsert_job(job_id,
-                           status="completed",
-                           message="Track successfully added to Navidrome library" if navidrome_result.get(
-                               'success') else f"Track added to library, but the Navidrome scan failed: {navidrome_result.get('error', '')}",
-                           file_path=str(target_path),
-                           stage="completed",
-                           progress=100,
-                           )
-                if track_id:
-                    record_completed_download(track_id, metadata_provider)
-            except Exception as e:
-                upsert_job(job_id, status="error", message=f"Failed to copy to Navidrome: {str(e)}", progress=0)
-        else:
-            filename = os.path.basename(download_result['file_path'])
-            encoded_filename = quote(filename, safe='')
-            download_url = f"api/download/file/{job_id}?filename={encoded_filename}"
-            upsert_job(job_id,
-                       status="completed",
-                       message="Track ready for download",
-                       file_path=download_result['file_path'],
-                       download_url=download_url,
-                       stage="completed",
-                       progress=100,
-                       )
-
+        _deliver(job_id, download_result['file_path'], track_info, location, navidrome_library_path,
+                 record=(track_id, metadata_provider) if track_id else None)
     except Exception as e:
-        upsert_job(job_id, status="error", message=f"Error: {str(e)}", progress=0)
+        traceback.print_exc()
+        _fail(job_id, f"Error: {e}")
 
 
 @app.post("/api/reverse/download")
 def reverse_download(request: ReverseDownloadRequest):
     """Finalize reverse flow: download YouTube URL and tag with chosen track or manual metadata."""
     require_youtube_url(request.youtube_url)
+    if not request.spotify_track_id:
+        md = request.metadata or {}
+        if not str(md.get("name") or md.get("title") or "").strip() or not str(md.get("artist") or "").strip():
+            raise HTTPException(status_code=400, detail="Pick a catalog track, or enter at least an artist and a song title.")
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)  # validate Spotify configured if needed
 
