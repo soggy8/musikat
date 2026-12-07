@@ -75,3 +75,26 @@ def test_meta_words_removed_only_as_whole_words() -> None:
     svc = YouTubeService.__new__(YouTubeService)
     assert "audioslave" in svc.normalize_text("Audioslave - Like a Stone (Official Audio)")
     assert "official" not in svc.normalize_text("Audioslave - Like a Stone (Official Audio)")
+
+
+def test_video_id_containing_403_is_not_reported_as_blocked(monkeypatch):
+    import yt_dlp
+
+    from services.youtube import YouTubeService
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            raise yt_dlp.utils.DownloadError("ERROR: [youtube] ab403cdEFgh: Video unavailable")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    r = YouTubeService().download_by_video_id("ab403cdEFgh", "/tmp/x.m4a", "m4a")
+    assert "Video unavailable" in r["error"]

@@ -497,8 +497,9 @@ class YouTubeService:
                             })
             except Exception as e:
                 error_msg = str(e)
-                # Log the error but don't fail completely - we might have YTMusic candidates
-                if '403' in error_msg or 'Forbidden' in error_msg:
+                # Log the error but don't fail completely - we might have YTMusic candidates.
+                # Not a bare '403' check: video ids in the message can contain "403"
+                if re.search(r"HTTP Error 403|\bForbidden\b", error_msg):
                     print(f"yt-dlp search blocked by YouTube (403). Using YTMusic results only: {e}")
                     yt_dlp_blocked = True
                 else:
@@ -621,7 +622,8 @@ class YouTubeService:
 
         except Exception as e:
             error_msg = str(e)
-            if '403' in error_msg or 'Forbidden' in error_msg:
+            # Not a bare '403' check: video ids in the message can contain "403"
+            if re.search(r"HTTP Error 403|\bForbidden\b", error_msg):
                 error_msg = "YouTube blocked the request (HTTP 403). Try again in a few minutes."
             return {
                 'success': False,
