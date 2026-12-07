@@ -553,8 +553,7 @@ class YouTubeService:
         output_path = os.path.abspath(output_path)
         base_path = self._output_base_path(output_path, output_format)
 
-        # If the user wants m4a and YouTube provides it as itag 140 (m4a/aac),
-        # keep the original container by skipping FFmpegExtractAudio.
+        # m4a: keep YouTube's AAC stream without re-encoding when it is available
         wants_m4a_passthrough = (output_format or "").lower() == "m4a"
 
         ydl_opts = {
@@ -567,46 +566,35 @@ class YouTubeService:
             'file_access_retries': 3,
             'outtmpl': self._yt_dlp_outtmpl(base_path),
             'fixup': 'never',
-            'quiet': False,
+            # Progress bars flood the container log; warnings and errors still show
+            'quiet': True,
+            'noprogress': True,
             'no_warnings': False,
             'noplaylist': True,
         }
 
-        # Always add the FFmpegExtractAudio postprocessor when output is m4a
-        # This ensures we get a proper .m4a file even if source was Opus/webm
+        pq = self._preferred_quality_for_extract(output_format, audio_quality)
         if wants_m4a_passthrough:
+            # yt-dlp copies an AAC source as is ("Not converting audio"); anything
+            # else (Opus) is encoded to real AAC. Forcing "-c:a copy" here used to put
+            # Opus inside .m4a, which Apple devices and many players can't play.
             ydl_opts['postprocessors'] = [{
                 'key': 'FFmpegExtractAudio',
                 'preferredcodec': 'm4a',
-                # 'preferredquality': '256',
-                'nopostoverwrites': False,
-            }]
-            ydl_opts['postprocessor_args'] = {
-                'ffmpeg': [
-                    # '-af', 'aresample=44100',
-                    '-ac', '2',
-                    '-c:a', 'copy',
-                    '-q:a', '0',
-                ]
-            }
-        else:
-            # For other formats (mp3, flac, opus, etc.) — explicit ext>codec mapping avoids MP3 fallback
-            pq = self._preferred_quality_for_extract(output_format, audio_quality)
-            preferredcodec = self._ffmpeg_extract_preferredcodec(output_format)
-            ydl_opts['postprocessors'] = [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': preferredcodec,
                 'preferredquality': pq,
                 'nopostoverwrites': False,
             }]
-            # Extra ffmpeg flags can interfere with lossless encoders; keep stereo resample for lossy only.
+        else:
+            # Explicit ext>codec mapping avoids yt-dlp falling back to MP3
+            ydl_opts['postprocessors'] = [{
+                'key': 'FFmpegExtractAudio',
+                'preferredcodec': self._ffmpeg_extract_preferredcodec(output_format),
+                'preferredquality': pq,
+                'nopostoverwrites': False,
+            }]
+            # Extra ffmpeg flags can interfere with lossless encoders; stereo 44.1 kHz for lossy only.
             if output_format not in ('flac', 'wav', 'alac'):
-                ydl_opts['postprocessor_args'] = {
-                    'ffmpeg': [
-                        '-af', 'aresample=44100',
-                        '-ac', '2',
-                    ]
-                }
+                ydl_opts['postprocessor_args'] = {'ffmpeg': ['-af', 'aresample=44100', '-ac', '2']}
 
         ydl_opts = self._add_common_opts(ydl_opts)
 
