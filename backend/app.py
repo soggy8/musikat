@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlparse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field, field_validator
@@ -59,6 +59,21 @@ def resolve_quality(raw: Optional[str]) -> Optional[str]:
     if q in ("lossless", "original") or (q.isdigit() and 32 <= int(q) <= 320):
         return q
     raise HTTPException(status_code=400, detail="Unsupported quality. Use a bitrate from 32 to 320, or 'lossless'.")
+
+
+_YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def require_youtube_url(url: str) -> str:
+    """yt-dlp downloads from 1000+ sites; only let YouTube links (or bare video ids) through."""
+    url = (url or "").strip()
+    if _VIDEO_ID_RE.match(url):
+        return url
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or (parsed.hostname or "").lower() not in _YOUTUBE_HOSTS:
+        raise HTTPException(status_code=400, detail="Only YouTube and YouTube Music links are supported.")
+    return url
 
 
 def _is_within(path: str, directory: str) -> bool:
@@ -634,7 +649,7 @@ def reverse_lookup_youtube(request: ReverseLookupRequest):
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
     try:
-        yt_info = youtube_service.extract_video_info(request.url)
+        yt_info = youtube_service.extract_video_info(require_youtube_url(request.url))
         if not yt_info.get('success'):
             raise HTTPException(status_code=400,
                                 detail=f"Failed to read YouTube URL: {yt_info.get('error', 'Unknown error')}")
@@ -724,6 +739,8 @@ def download_track(request: DownloadRequest):
 
     output_format = resolve_format(request.format)
     quality = resolve_quality(request.quality)
+    if request.video_id and not _VIDEO_ID_RE.match(request.video_id):
+        raise HTTPException(status_code=400, detail="Invalid YouTube video id")
     navidrome_path: Optional[str] = None
     if request.location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
@@ -890,6 +907,7 @@ def reverse_download_and_process(
 @app.post("/api/reverse/download")
 def reverse_download(request: ReverseDownloadRequest):
     """Finalize reverse flow: download YouTube URL and tag with chosen track or manual metadata."""
+    require_youtube_url(request.youtube_url)
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)  # validate Spotify configured if needed
 

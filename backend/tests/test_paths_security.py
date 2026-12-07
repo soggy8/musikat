@@ -92,3 +92,21 @@ def test_copy_into_library_numbers_same_named_tracks(tmp_path):
         assert not src.exists() and not src.parent.exists()
     assert names == ["Intro.m4a", "Intro (1).m4a"]
     assert not list((tmp_path / "lib").rglob(".*.part"))
+
+
+@pytest.mark.parametrize("url", ["https://evil.example/x.mp4", "file:///etc/passwd", "http://169.254.169.254/",
+                                 "https://youtube.com.evil.example/watch?v=abcdefghijk"])
+def test_reverse_flow_only_accepts_youtube(client, url):
+    assert client.post("/api/reverse/youtube", json={"url": url}).status_code == 400
+    assert client.post("/api/reverse/download", json={"youtube_url": url, "metadata": {"name": "a", "artist": "b"}}).status_code == 400
+
+
+def test_youtube_urls_and_ids_pass_validation():
+    for ok in ("https://www.youtube.com/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk",
+               "https://music.youtube.com/watch?v=abcdefghijk", "abcdefghijk"):
+        assert app_module.require_youtube_url(ok)
+
+
+def test_download_rejects_bad_video_id(client):
+    r = client.post("/api/download", json={"track_id": "1", "format": "m4a", "video_id": "x&list=evil"})
+    assert r.status_code == 400
