@@ -10,6 +10,14 @@ function escapeHtml(text) {
         .replace(/'/g, '&#39;');
 }
 
+// FastAPI errors: detail is a string, or a list of {msg} for invalid input (422).
+function errorDetail(body, fallback) {
+    const d = body && body.detail;
+    if (typeof d === 'string' && d) return d;
+    if (Array.isArray(d) && d.length) return d.map((e) => (e && e.msg) || String(e)).join('; ');
+    return fallback;
+}
+
 // Only http(s) URLs may go into src/href (blocks javascript: and similar).
 function safeUrl(url, fallback = '') {
     const u = String(url || '');
@@ -413,8 +421,8 @@ async function handleSearch() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url: query }),
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.detail || 'Could not open this link');
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(errorDetail(data, 'Could not open this link'));
             hideLoading();
             renderCollectionModal(data);
         } catch (err) {
@@ -474,8 +482,8 @@ async function searchTracks(query) {
     });
     
     if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail || 'Search failed');
+        const error = await response.json().catch(() => ({}));
+        throw new Error(errorDetail(error, 'Search failed'));
     }
     
     return await response.json();
@@ -519,8 +527,8 @@ async function reverseLookupYouTube(url) {
     });
 
     if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.detail || 'Reverse lookup failed');
+        const err = await response.json().catch(() => ({}));
+        throw new Error(errorDetail(err, 'Reverse lookup failed'));
     }
 
     return await response.json();
@@ -669,7 +677,7 @@ async function startReverseDownload() {
 
         if (!response.ok) {
             const err = await response.json().catch(() => ({}));
-            throw new Error(err.detail || 'Reverse download failed');
+            throw new Error(errorDetail(err, 'Reverse download failed'));
         }
 
         const result = await response.json();
@@ -702,8 +710,8 @@ async function searchAlbums(query) {
     });
     
     if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail || 'Album search failed');
+        const error = await response.json().catch(() => ({}));
+        throw new Error(errorDetail(error, 'Album search failed'));
     }
     
     return await response.json();
@@ -818,7 +826,7 @@ async function downloadTrack(track, selectedVideoId = null) {
                 let errorMsg = 'Failed to search YouTube';
                 try {
                     const errorData = await candidatesResponse.json();
-                    errorMsg = errorData.detail || errorMsg;
+                    errorMsg = errorDetail(errorData, errorMsg);
                 } catch (e) {
                     // If we can't parse error, use default message
                 }
@@ -875,7 +883,7 @@ async function downloadTrack(track, selectedVideoId = null) {
         if (!response.ok) {
             pendingRetryByTrackId.delete(trackId);
             const error = await response.json().catch(() => ({}));
-            const msg = error.detail || 'Download failed';
+            const msg = errorDetail(error, 'Download failed');
             throw new Error(msg);
         }
         
@@ -1453,8 +1461,8 @@ async function downloadAlbum() {
         });
         
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.detail || 'Failed to start download');
+            const err = await response.json().catch(() => ({}));
+            throw new Error(errorDetail(err, 'Failed to start download'));
         }
         
         const result = await response.json();

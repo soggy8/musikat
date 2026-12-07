@@ -105,7 +105,7 @@ AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "")
 # API Configuration
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", "8000"))
-CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
 
 # Create directories if they don't exist
 Path(DOWNLOAD_DIR).mkdir(parents=True, exist_ok=True)

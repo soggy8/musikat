@@ -96,3 +96,8 @@ def test_batch_status_counts_only_this_run(client: TestClient) -> None:
     data = client.get("/api/download/album/status/b1").json()
     assert (data["total_tracks"], data["completed_tracks"], data["status"]) == (2, 1, "downloading")
     assert data["current_track"] == "t2"
+
+
+@pytest.mark.parametrize("body", [{"query": "   "}, {"query": ""}, {"query": "x", "limit": 0}, {"query": "x" * 301}])
+def test_search_rejects_bad_input(client: TestClient, body) -> None:
+    assert client.post("/api/search", json=body).status_code == 422

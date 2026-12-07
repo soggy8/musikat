@@ -4,7 +4,7 @@ from fastapi.templating import Jinja2Templates
 from urllib.parse import quote, unquote
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict
 import base64
 import hashlib
@@ -292,9 +292,17 @@ def get_duplicate_download_reason(
 
 # Request models
 class SearchRequest(BaseModel):
-    query: str
-    limit: Optional[int] = 20
+    query: str = Field(..., max_length=300)
+    limit: Optional[int] = Field(20, ge=1, le=100)
     provider: Optional[str] = None  # "deezer" | "spotify"
+
+    @field_validator("query")
+    @classmethod
+    def _query_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Enter something to search for")
+        return v
 
 
 class DownloadRequest(BaseModel):
@@ -590,8 +598,7 @@ async def add_root_path(request: Request, call_next):
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
     """Serve the frontend index.html"""
-    template_name = "index.html"
-    return templates.TemplateResponse(template_name, context={"request": request})
+    return templates.TemplateResponse(request, "index.html")
 
 
 @app.get("/api/metadata/providers")
