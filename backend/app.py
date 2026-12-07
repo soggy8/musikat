@@ -82,7 +82,7 @@ def get_metadata_service(provider: str):
     return svc
 
 
-app = FastAPI(title="Musikat API", version="1.1.0")
+app = FastAPI(title="Musikat API", version="1.2.0")
 
 init_jobs_db()
 _stale = reset_stale_inflight_jobs()
