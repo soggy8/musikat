@@ -1,0 +1,8 @@
+# Lint rules checked in CI: real errors (pyflakes), syntax, and likely bugs (bugbear).
+target-version = "py311"
+exclude = ["venv"]
+
+[lint]
+select = ["F", "E9", "B"]
+# FastAPI's Query(...)/Depends(...) defaults are the intended pattern
+ignore = ["B008"]

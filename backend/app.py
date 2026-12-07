@@ -570,7 +570,7 @@ def search_tracks(request: SearchRequest):
     try:
         return svc.search_tracks(request.query, request.limit or 20)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}") from e
 
 
 @app.post("/api/reverse/youtube")
@@ -599,7 +599,7 @@ def reverse_lookup_youtube(request: ReverseLookupRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reverse lookup failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Reverse lookup failed: {str(e)}") from e
 
 
 @app.post("/api/search/tracks/top")
@@ -612,7 +612,7 @@ def search_tracks_top(request: SearchRequest):
         limit = max(1, min(int(limit), 10))
         return svc.search_tracks(request.query, limit=limit)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}") from e
 
 
 @app.post("/api/search/albums")
@@ -623,7 +623,7 @@ def search_albums(request: SearchRequest):
     try:
         return svc.search_albums(request.query, request.limit or 20)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Album search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Album search failed: {str(e)}") from e
 
 
 @app.get("/api/album/{album_id}")
@@ -639,7 +639,7 @@ def get_album(album_id: str, provider: Optional[str] = Query(None)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching album: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching album: {str(e)}") from e
 
 
 @app.get("/api/track/{track_id}", response_model=TrackResponse)
@@ -655,7 +655,7 @@ def get_track(track_id: str, provider: Optional[str] = Query(None)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching track: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching track: {str(e)}") from e
 
 
 @app.post("/api/download")
@@ -1146,7 +1146,7 @@ def get_youtube_candidates(track_id: str, provider: Optional[str] = Query(None))
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error searching YouTube: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error searching YouTube: {str(e)}") from e
 
 
 @app.get("/api/download/file/{track_id}")
@@ -1271,7 +1271,7 @@ def check_track_exists(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error checking track: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error checking track: {str(e)}") from e
 
 
 @app.get("/api/formats")
