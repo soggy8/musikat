@@ -38,6 +38,10 @@ def _track_from_api(t: dict) -> Dict:
         "preview_url": t.get("preview"),
         "album_art": cover,
         "release_date": (t.get("release_date") or "")[:10],
+        "isrc": t.get("isrc") or "",
+        # Only /track/{id} and /album/{id}/tracks carry these; elsewhere they are absent.
+        "track_position": int(t.get("track_position") or 0),
+        "disc_number": int(t.get("disk_number") or 0),
     }
 
 
@@ -74,7 +78,30 @@ class DeezerService:
         out = _track_from_api(t)
         out["album_artist"] = out["artist"]
         out["album_artists"] = list(out["artists"])
-        out["track_number"] = int(t.get("track_position") or 1)
+        out["track_number"] = out["track_position"] or 1
+        out["disc_number"] = out["disc_number"] or 1
+        # The track endpoint has no album artist, genre or track count. Without the
+        # album artist, a compilation or a track with a featured lead artist lands
+        # in its own folder and Navidrome splits the album.
+        album_id = out.get("album_id")
+        if album_id:
+            try:
+                album = _get(f"/album/{album_id}")
+            except Exception as e:
+                print(f"Deezer album lookup error: {e}")
+                album = None
+            if album:
+                album_artist = (album.get("artist") or {}).get("name")
+                if album_artist:
+                    out["album_artist"] = album_artist
+                    out["album_artists"] = [album_artist]
+                genres = [g.get("name") for g in (album.get("genres") or {}).get("data") or [] if g.get("name")]
+                if genres:
+                    out["genre"] = genres[0]
+                if album.get("nb_tracks"):
+                    out["total_tracks"] = int(album["nb_tracks"])
+                if album.get("release_date"):
+                    out["release_date"] = album["release_date"][:10]
         return out
 
     def search_albums(self, query: str, limit: int = 20) -> List[Dict]:
@@ -125,7 +152,8 @@ class DeezerService:
                 print(f"Deezer album tracks lookup error: {e}")
 
         for i, tr in enumerate(tracks, start=1):
-            tr["track_number"] = i
+            tr["track_number"] = tr.get("track_position") or i
+            tr["disc_number"] = tr.get("disc_number") or 1
             tr["album"] = album.get("title", tr.get("album", "Unknown"))
             tr["album_id"] = str(album.get("id", ""))
             tr["album_art"] = cover

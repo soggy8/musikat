@@ -43,3 +43,38 @@ def test_small_album_uses_embedded_tracks(monkeypatch) -> None:
 
     monkeypatch.setattr(deezer, "_get", fake_get)
     assert deezer.DeezerService().get_album_details("2")["total_tracks"] == 3
+
+
+def test_album_tracks_keep_disc_and_position(monkeypatch) -> None:
+    def tr(i, disc, pos):
+        return {**_track(i), "disk_number": disc, "track_position": pos}
+
+    def fake_get(path, params=None):
+        if path == "/album/3":
+            return {"id": 3, "title": "Double", "nb_tracks": 30, "artist": {"name": "Artist"},
+                    "tracks": {"data": [_track(i) for i in range(25)]}}
+        if path == "/album/3/tracks":
+            return {"data": [tr(i, 1 + i // 15, 1 + i % 15) for i in range(30)]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(deezer, "_get", fake_get)
+    tracks = deezer.DeezerService().get_album_details("3")["tracks"]
+    assert (tracks[15]["disc_number"], tracks[15]["track_number"]) == (2, 1)
+
+
+def test_track_details_use_album_artist_and_genre(monkeypatch) -> None:
+    def fake_get(path, params=None):
+        if path == "/track/9":
+            return {"id": 9, "title": "Song", "duration": 200, "artist": {"name": "Guest"},
+                    "album": {"id": 4, "title": "Comp"}, "track_position": 7, "disk_number": 2,
+                    "isrc": "X1"}
+        if path == "/album/4":
+            return {"id": 4, "artist": {"name": "Various Artists"}, "nb_tracks": 20,
+                    "genres": {"data": [{"name": "Pop"}]}, "release_date": "2019-01-02"}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(deezer, "_get", fake_get)
+    t = deezer.DeezerService().get_track_details("9")
+    assert t["album_artist"] == "Various Artists"
+    assert (t["disc_number"], t["track_number"], t["total_tracks"]) == (2, 7, 20)
+    assert (t["genre"], t["isrc"]) == ("Pop", "X1")

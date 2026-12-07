@@ -1,11 +1,25 @@
 import os
 import requests
-from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, APIC, TDRC, TRCK
+from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, APIC, TDRC, TRCK, TPOS, TCON, TSRC
 from mutagen.mp3 import MP3
 from mutagen.flac import FLAC, Picture
-from mutagen.mp4 import MP4, MP4Cover
+from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from typing import Dict
 from pathlib import Path
+
+def _int(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _number_tag(number, total) -> str:
+    """'3/12' when the total is known, otherwise '3'."""
+    n = _int(number) or 1
+    t = _int(total)
+    return f"{n}/{t}" if t >= n else str(n)
+
 
 class MetadataService:
     def __init__(self):
@@ -67,10 +81,15 @@ class MetadataService:
             audio['TPE1'] = TPE1(encoding=3, text=track_info.get('artist', ''))
             audio['TPE2'] = TPE2(encoding=3, text=artist_name)
             audio['TALB'] = TALB(encoding=3, text=track_info.get('album', ''))
-            audio['TRCK'] = TRCK(encoding=3, text=str(track_info.get('track_number', 1)))
+            audio['TRCK'] = TRCK(encoding=3, text=_number_tag(track_info.get('track_number'), track_info.get('total_tracks')))
+            audio['TPOS'] = TPOS(encoding=3, text=str(_int(track_info.get('disc_number')) or 1))
 
             if track_info.get('release_date'):
-                audio['TDRC'] = TDRC(encoding=3, text=str(track_info['release_date'])[:4])
+                audio['TDRC'] = TDRC(encoding=3, text=str(track_info['release_date'])[:10])
+            if track_info.get('genre'):
+                audio['TCON'] = TCON(encoding=3, text=track_info['genre'])
+            if track_info.get('isrc'):
+                audio['TSRC'] = TSRC(encoding=3, text=track_info['isrc'])
 
             # Add album art
             if track_info.get('album_art'):
@@ -102,10 +121,20 @@ class MetadataService:
             audio['TITLE'] = track_info.get('name', '')
             audio['ARTIST'] = track_info.get('artist', '')
             audio['ALBUM'] = track_info.get('album', '')
-            audio['TRACKNUMBER'] = str(track_info.get('track_number', 1))
+            audio['TRACKNUMBER'] = str(_int(track_info.get('track_number')) or 1)
+            audio['DISCNUMBER'] = str(_int(track_info.get('disc_number')) or 1)
+            if _int(track_info.get('total_tracks')):
+                audio['TRACKTOTAL'] = str(_int(track_info['total_tracks']))
+            album_artist = track_info.get('album_artist')
+            if isinstance(album_artist, str) and album_artist.strip():
+                audio['ALBUMARTIST'] = album_artist.replace(',', ';').split(';')[0].strip()
 
             if track_info.get('release_date'):
-                audio['DATE'] = str(track_info['release_date'])[:4]
+                audio['DATE'] = str(track_info['release_date'])[:10]
+            if track_info.get('genre'):
+                audio['GENRE'] = track_info['genre']
+            if track_info.get('isrc'):
+                audio['ISRC'] = track_info['isrc']
 
             if track_info.get('album_art'):
                 art_bytes = self._download_album_art(track_info.get('album_art'))
@@ -152,14 +181,15 @@ class MetadataService:
                 audio['aART'] = [aa] if aa else []
 
             # track number is tuple: (track, total)
-            try:
-                audio['trkn'] = [(int(track_number), 0)]
-            except Exception:
-                pass
+            audio['trkn'] = [(_int(track_number) or 1, _int(track_info.get('total_tracks')))]
+            audio['disk'] = [(_int(track_info.get('disc_number')) or 1, 0)]
 
             if track_info.get('release_date'):
-                year = str(track_info['release_date'])[:4]
-                audio['\xa9day'] = [year]
+                audio['\xa9day'] = [str(track_info['release_date'])[:10]]
+            if track_info.get('genre'):
+                audio['\xa9gen'] = [track_info['genre']]
+            if track_info.get('isrc'):
+                audio['----:com.apple.iTunes:ISRC'] = [MP4FreeForm(track_info['isrc'].encode('utf-8'))]
 
             # Album art
             art_url = track_info.get('album_art')
