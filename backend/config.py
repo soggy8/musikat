@@ -82,6 +82,9 @@ DOWNLOAD_DIR = os.getenv("DOWNLOAD_DIR", "./downloads")  # Temporary download lo
 # re-encoded from that lossy source at AUDIO_QUALITY kbps.
 OUTPUT_FORMAT = os.getenv("OUTPUT_FORMAT", "m4a")
 AUDIO_QUALITY = os.getenv("AUDIO_QUALITY", "192")
+# Downloads running at the same time; the rest wait in a queue. YouTube throttles
+# or blocks many parallel downloads, so keep this small.
+MAX_CONCURRENT_DOWNLOADS = max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "2")))
 # Seconds to keep browser temp files after first serve (stray duplicate GETs then get 200 instead of 404)
 TEMP_FILE_CLEANUP_DELAY_SEC = int(os.getenv("TEMP_FILE_CLEANUP_DELAY_SEC", "60"))
 

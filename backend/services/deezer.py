@@ -1,23 +1,72 @@
 """Deezer public API — no API key required for catalog search."""
-import requests
-from typing import List, Dict, Optional
-import sys
-import os
+import threading
+import time
+from typing import Dict, List, Optional
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import requests
 
 BASE = "https://api.deezer.com"
+# Deezer allows about 50 requests per 5 seconds and answers "Quota limit exceeded"
+# (error code 4, HTTP 200) beyond that.
+QUOTA_ERROR_CODE = 4
+MAX_ATTEMPTS = 4
+
+
+def _request_json(url: str, params: Optional[dict] = None) -> dict:
+    """GET a Deezer API URL, waiting and retrying when rate limited or briefly down."""
+    for attempt in range(MAX_ATTEMPTS):
+        last = attempt == MAX_ATTEMPTS - 1
+        try:
+            r = requests.get(url, params=params or {}, timeout=15)
+        except (requests.ConnectionError, requests.Timeout):
+            if last:
+                raise
+            time.sleep(1 + attempt)
+            continue
+        if (r.status_code == 429 or r.status_code >= 500) and not last:
+            time.sleep(2 + attempt * 2)
+            continue
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, dict) and data.get("error"):
+            err = data["error"]
+            if err.get("code") == QUOTA_ERROR_CODE and not last:
+                time.sleep(2 + attempt * 2)
+                continue
+            raise RuntimeError(err.get("message", str(err)))
+        return data
+    raise RuntimeError("Deezer request failed")
 
 
 def _get(path: str, params: Optional[dict] = None) -> dict:
     url = f"{BASE}{path}" if path.startswith("/") else f"{BASE}/{path}"
-    r = requests.get(url, params=params or {}, timeout=15)
-    r.raise_for_status()
-    data = r.json()
-    if isinstance(data, dict) and data.get("error"):
-        err = data["error"]
-        raise RuntimeError(err.get("message", str(err)))
+    return _request_json(url, params)
+
+
+# Album lookups repeat a lot (every track of an album, every search result's
+# "already downloaded" check), and album data barely changes.
+_ALBUM_TTL_SEC = 3600
+_album_cache: Dict[str, tuple] = {}
+_album_cache_lock = threading.Lock()
+
+
+def _get_album(album_id: str) -> dict:
+    now = time.monotonic()
+    with _album_cache_lock:
+        hit = _album_cache.get(album_id)
+        if hit and now - hit[0] < _ALBUM_TTL_SEC:
+            return hit[1]
+    data = _get(f"/album/{album_id}")
+    with _album_cache_lock:
+        if len(_album_cache) > 1000:
+            _album_cache.clear()
+        _album_cache[album_id] = (now, data)
     return data
+
+
+def clear_cache() -> None:
+    with _album_cache_lock:
+        _album_cache.clear()
 
 
 def _track_from_api(t: dict) -> Dict:
@@ -54,9 +103,7 @@ def _get_album_tracks(album_id: str) -> List[Dict]:
         next_url = data.get("next")
         if not next_url or len(tracks) >= 1000:
             break
-        r = requests.get(next_url, timeout=15)
-        r.raise_for_status()
-        data = r.json()
+        data = _request_json(next_url)
     return tracks
 
 
@@ -69,9 +116,7 @@ def _get_all_pages(path: str, cap: int = 2000) -> List[Dict]:
         next_url = data.get("next")
         if not next_url or len(items) >= cap:
             break
-        r = requests.get(next_url, timeout=15)
-        r.raise_for_status()
-        data = r.json()
+        data = _request_json(next_url)
     return items[:cap]
 
 
@@ -101,7 +146,7 @@ class DeezerService:
         album_id = out.get("album_id")
         if album_id:
             try:
-                album = _get(f"/album/{album_id}")
+                album = _get_album(album_id)
             except Exception as e:
                 print(f"Deezer album lookup error: {e}")
                 album = None
@@ -142,7 +187,7 @@ class DeezerService:
 
     def get_album_details(self, album_id: str) -> Optional[Dict]:
         try:
-            album = _get(f"/album/{album_id}")
+            album = _get_album(album_id)
         except Exception as e:
             print(f"Deezer album lookup error: {e}")
             return None

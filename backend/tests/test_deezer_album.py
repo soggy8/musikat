@@ -78,3 +78,28 @@ def test_track_details_use_album_artist_and_genre(monkeypatch) -> None:
     assert t["album_artist"] == "Various Artists"
     assert (t["disc_number"], t["track_number"], t["total_tracks"]) == (2, 7, 20)
     assert (t["genre"], t["isrc"]) == ("Pop", "X1")
+
+
+def test_quota_error_is_retried(monkeypatch) -> None:
+    class R:
+        def __init__(self, body):
+            self.status_code, self._body = 200, body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._body
+
+    replies = [R({"error": {"code": 4, "message": "Quota limit exceeded"}}), R({"id": 5})]
+    monkeypatch.setattr(deezer.requests, "get", lambda *a, **k: replies.pop(0))
+    monkeypatch.setattr(deezer.time, "sleep", lambda s: None)
+    assert deezer._get("/track/5") == {"id": 5}
+
+
+def test_album_lookups_are_cached(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(deezer, "_get", lambda path, params=None: calls.append(path) or {"id": 1})
+    deezer._get_album("1")
+    deezer._get_album("1")
+    assert calls == ["/album/1"]

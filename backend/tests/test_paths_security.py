@@ -70,7 +70,7 @@ def test_file_endpoint_never_serves_or_deletes_library_files(client, tmp_path):
 def test_file_endpoint_serves_staged_download(client, monkeypatch):
     import config
 
-    monkeypatch.setattr(app_module, "cleanup_temp_file", lambda *a: None)
+    monkeypatch.setattr(app_module, "schedule_temp_cleanup", lambda *a: None)
     temp = Path(config.DOWNLOAD_DIR) / "temp"
     temp.mkdir(parents=True, exist_ok=True)
     f = temp / "Artist - Song.m4a"

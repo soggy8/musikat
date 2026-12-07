@@ -47,7 +47,7 @@ def test_parse_catalog_url_rejects(url):
 def client(monkeypatch):
     monkeypatch.setattr(app_module.deezer_service, "get_playlist_details", lambda pid: dict(PLAYLIST) if pid == "77" else None)
     queued = []
-    monkeypatch.setattr(app_module, "download_album_track", lambda *a, **k: queued.append(a))
+    monkeypatch.setattr(app_module, "_submit_download", lambda fn, *a: queued.append(a))
     c = TestClient(app_module.app)
     c.queued = queued
     return c
@@ -69,7 +69,7 @@ def test_download_playlist_queues_each_track_once(client):
     assert r.status_code == 200, r.text
     assert r.json()["queued_track_ids"] == ["pl-1", "pl-2"]
     assert [a[0] for a in client.queued] == ["pl-1", "pl-2"]
-    assert all(a[2] == "deezer-77" for a in client.queued)  # grouped under one batch id
+    assert all(a[5] == "deezer" for a in client.queued)
 
 
 def test_unknown_playlist_404(client):

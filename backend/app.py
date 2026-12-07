@@ -1,4 +1,4 @@
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from urllib.parse import quote, unquote
@@ -13,7 +13,10 @@ import secrets
 import sys
 import shutil
 from pathlib import Path
+import threading
 import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -116,21 +119,6 @@ def resolve_navidrome_library_path_optional(raw: Optional[str]) -> str:
     return config.NAVIDROME_MUSIC_PATHS_LIST[0]
 
 
-def get_system_downloads_folder():
-    """Get the user's system Downloads folder"""
-    home = Path.home()
-
-    # Check common Downloads folder locations
-    if os.name == 'nt':  # Windows
-        downloads = home / "Downloads"
-    else:  # Linux/Mac
-        downloads = home / "Downloads"
-
-    # Create if doesn't exist
-    downloads.mkdir(parents=True, exist_ok=True)
-    return str(downloads)
-
-
 from services.youtube import YouTubeService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
@@ -168,6 +156,24 @@ metadata_service = MetadataService()
 navidrome_service = NavidromeService()
 
 start_navidrome_library_sync_background(deezer_service, spotify_service)
+
+# Downloads run here, not in FastAPI's request threadpool: a few long yt-dlp jobs
+# must not starve the API, and YouTube throttles many parallel downloads.
+download_executor = ThreadPoolExecutor(
+    max_workers=config.MAX_CONCURRENT_DOWNLOADS, thread_name_prefix="download"
+)
+
+
+def _run_logged(fn, *args) -> None:
+    try:
+        fn(*args)
+    except Exception:
+        traceback.print_exc()
+
+
+def _submit_download(fn, *args) -> None:
+    """Queue a download job; jobs start in order as workers free up."""
+    download_executor.submit(_run_logged, fn, *args)
 
 
 def physical_track_file_exists(
@@ -322,6 +328,14 @@ def download_and_process(
                        message="Could not fetch track information",
                        progress=0
                        )
+            return
+
+        if location == "navidrome" and physical_track_file_exists(
+            track_info, location, output_format, navidrome_library_path
+        ):
+            upsert_job(track_id, status="completed", message="Already in your library", stage="completed",
+                       progress=100)
+            record_completed_download(track_id, metadata_provider)
             return
 
         upsert_job(track_id, status="processing", message="Preparing download location...", stage="preparing",
@@ -546,7 +560,7 @@ async def metadata_providers():
 
 
 @app.post("/api/search", response_model=List[TrackResponse])
-async def search_tracks(request: SearchRequest):
+def search_tracks(request: SearchRequest):
     """Search for tracks using the selected catalog provider."""
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
@@ -557,7 +571,7 @@ async def search_tracks(request: SearchRequest):
 
 
 @app.post("/api/reverse/youtube")
-async def reverse_lookup_youtube(request: ReverseLookupRequest):
+def reverse_lookup_youtube(request: ReverseLookupRequest):
     """Given a YouTube URL, extract title and search the selected catalog."""
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
@@ -586,7 +600,7 @@ async def reverse_lookup_youtube(request: ReverseLookupRequest):
 
 
 @app.post("/api/search/tracks/top")
-async def search_tracks_top(request: SearchRequest):
+def search_tracks_top(request: SearchRequest):
     """Search tracks with a small default limit (pick-lists)."""
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
@@ -599,7 +613,7 @@ async def search_tracks_top(request: SearchRequest):
 
 
 @app.post("/api/search/albums")
-async def search_albums(request: SearchRequest):
+def search_albums(request: SearchRequest):
     """Search for albums."""
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
@@ -610,7 +624,7 @@ async def search_albums(request: SearchRequest):
 
 
 @app.get("/api/album/{album_id}")
-async def get_album(album_id: str, provider: Optional[str] = Query(None)):
+def get_album(album_id: str, provider: Optional[str] = Query(None)):
     """Get album details including all tracks"""
     p = resolve_metadata_provider(provider)
     svc = get_metadata_service(p)
@@ -626,7 +640,7 @@ async def get_album(album_id: str, provider: Optional[str] = Query(None)):
 
 
 @app.get("/api/track/{track_id}", response_model=TrackResponse)
-async def get_track(track_id: str, provider: Optional[str] = Query(None)):
+def get_track(track_id: str, provider: Optional[str] = Query(None)):
     """Get details for a specific track"""
     p = resolve_metadata_provider(provider)
     svc = get_metadata_service(p)
@@ -642,7 +656,7 @@ async def get_track(track_id: str, provider: Optional[str] = Query(None)):
 
 
 @app.post("/api/download")
-async def download_track(request: DownloadRequest, background_tasks: BackgroundTasks):
+def download_track(request: DownloadRequest):
     """Start downloading a track"""
     if request.location not in ["local", "navidrome"]:
         request.location = "local"
@@ -675,7 +689,7 @@ async def download_track(request: DownloadRequest, background_tasks: BackgroundT
         stage="queued",
         payload={"provider": provider, "record_track_id": request.track_id},
     )
-    background_tasks.add_task(
+    _submit_download(
         download_and_process,
         request.track_id,
         request.location,
@@ -823,7 +837,7 @@ def reverse_download_and_process(
 
 
 @app.post("/api/reverse/download")
-async def reverse_download(request: ReverseDownloadRequest, background_tasks: BackgroundTasks):
+def reverse_download(request: ReverseDownloadRequest):
     """Finalize reverse flow: download YouTube URL and tag with chosen track or manual metadata."""
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)  # validate Spotify configured if needed
@@ -857,7 +871,7 @@ async def reverse_download(request: ReverseDownloadRequest, background_tasks: Ba
         payload={"provider": provider, "record_track_id": request.spotify_track_id},
     )
 
-    background_tasks.add_task(
+    _submit_download(
         reverse_download_and_process,
         job_id,
         request.youtube_url,
@@ -876,7 +890,7 @@ async def reverse_download(request: ReverseDownloadRequest, background_tasks: Ba
 
 
 @app.get("/api/download/status/{track_id}")
-async def get_download_status(track_id: str):
+def get_download_status(track_id: str):
     job = get_job(track_id)
     if not job:
         raise HTTPException(status_code=404, detail="Download not found")
@@ -911,7 +925,6 @@ def _queue_track_batch(
     title: str,
     artist: str,
     tracks: List[Dict],
-    background_tasks: BackgroundTasks,
     provider: str,
     location: Optional[str],
     output_format: Optional[str],
@@ -919,6 +932,7 @@ def _queue_track_batch(
     max_retries: Optional[int],
     navidrome_library: Optional[str],
     kind: str = "album",
+    album_artist: Optional[str] = None,
 ) -> Dict:
     """Queue every track of an album or playlist that is not downloaded yet.
 
@@ -938,12 +952,17 @@ def _queue_track_batch(
         if track["id"] in seen:  # playlists can list the same song twice
             continue
         seen.add(track["id"])
+        # Use the listing's data instead of one catalog request per track (a 200-track
+        # playlist would take minutes and hit Deezer's rate limit). The worker checks
+        # again with full details, e.g. the album artist of a playlist track.
+        listed = {**track, "album_artist": album_artist} if album_artist else track
         if (
             get_duplicate_download_reason(
                 track["id"],
                 provider,
                 location,
                 output_format,
+                track_info=listed,
                 navidrome_library_path=navidrome_path,
             )
             is None
@@ -982,11 +1001,11 @@ def _queue_track_batch(
             album_id=batch_id,
             payload={"provider": provider, "record_track_id": track["id"]},
         )
-        background_tasks.add_task(
-            download_album_track,
+        _submit_download(
+            download_and_process,
             track["id"],
             location,
-            batch_id,
+            None,
             output_format,
             quality,
             provider,
@@ -1006,7 +1025,7 @@ def _queue_track_batch(
 
 
 @app.post("/api/download/album")
-async def download_album(request: AlbumDownloadRequest, background_tasks: BackgroundTasks):
+def download_album(request: AlbumDownloadRequest):
     """Start downloading all tracks from an album"""
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
@@ -1015,9 +1034,9 @@ async def download_album(request: AlbumDownloadRequest, background_tasks: Backgr
         raise HTTPException(status_code=404, detail="Album not found")
 
     result = _queue_track_batch(
-        request.album_id, album["name"], album["artist"], album["tracks"], background_tasks,
+        request.album_id, album["name"], album["artist"], album["tracks"],
         provider, request.location, request.format, request.quality, request.max_retries,
-        request.navidrome_library,
+        request.navidrome_library, album_artist=(album.get("artists") or [album["artist"]])[0],
     )
     return {**result, "album_id": request.album_id}
 
@@ -1040,19 +1059,19 @@ def _get_playlist_or_404(provider: str, playlist_id: str) -> Dict:
 
 
 @app.get("/api/playlist/{playlist_id}")
-async def get_playlist(playlist_id: str, provider: Optional[str] = Query(None)):
+def get_playlist(playlist_id: str, provider: Optional[str] = Query(None)):
     provider = resolve_metadata_provider(provider)
     return {**_get_playlist_or_404(provider, playlist_id), "provider": provider, "type": "playlist"}
 
 
 @app.post("/api/download/playlist")
-async def download_playlist(request: PlaylistDownloadRequest, background_tasks: BackgroundTasks):
+def download_playlist(request: PlaylistDownloadRequest):
     """Download every track of a Deezer or Spotify playlist into the usual Artist/Album layout."""
     provider = resolve_metadata_provider(request.provider)
     playlist = _get_playlist_or_404(provider, request.playlist_id)
     result = _queue_track_batch(
         f"{provider}-{request.playlist_id}", playlist["name"], playlist["artist"], playlist["tracks"],
-        background_tasks, provider, request.location, request.format, request.quality,
+        provider, request.location, request.format, request.quality,
         request.max_retries, request.navidrome_library, kind="playlist",
     )
     return {**result, "playlist_id": request.playlist_id}
@@ -1094,7 +1113,7 @@ def _expand_short_link(url: str) -> str:
 
 
 @app.post("/api/link/resolve")
-async def resolve_link(request: LinkResolveRequest):
+def resolve_link(request: LinkResolveRequest):
     """Album or playlist details for a pasted Deezer or Spotify link."""
     parsed = parse_catalog_url(request.url) or parse_catalog_url(_expand_short_link(request.url))
     if not parsed:
@@ -1112,34 +1131,8 @@ async def resolve_link(request: LinkResolveRequest):
     return {**data, "provider": provider, "type": parsed["type"]}
 
 
-def download_album_track(
-    track_id: str,
-    location: str,
-    album_id: str,
-    output_format: str = None,
-    audio_quality: str = None,
-    metadata_provider: str = "deezer",
-    max_retries: int = 0,
-    navidrome_library_path: Optional[str] = None,
-):
-    try:
-        download_and_process(
-            track_id,
-            location,
-            None,
-            output_format,
-            audio_quality,
-            metadata_provider,
-            max_retries,
-            navidrome_library_path,
-        )
-    except Exception as e:
-        print(f"Error downloading album track {track_id}: {e}")
-
-
-
 @app.get("/api/download/album/status/{album_id}")
-async def get_album_download_status(album_id: str):
+def get_album_download_status(album_id: str):
     album_job_id = f"album:{album_id}"
     meta_job = get_job(album_job_id)
 
@@ -1165,7 +1158,7 @@ async def get_album_download_status(album_id: str):
 
 
 @app.get("/api/youtube/candidates/{track_id}")
-async def get_youtube_candidates(track_id: str, provider: Optional[str] = Query(None)):
+def get_youtube_candidates(track_id: str, provider: Optional[str] = Query(None)):
     """Get YouTube candidates for a track to let user choose if confidence is low"""
     p = resolve_metadata_provider(provider)
     svc = get_metadata_service(p)
@@ -1196,8 +1189,7 @@ async def get_youtube_candidates(track_id: str, provider: Optional[str] = Query(
 
 
 @app.get("/api/download/file/{track_id}")
-async def download_file(track_id: str, filename: str = Query(...),
-                        background_tasks: BackgroundTasks = BackgroundTasks()):
+def download_file(track_id: str, filename: str = Query(...)):
     """Download a file (for local browser downloads) and delete temp file afterward"""
 
     job = get_job(track_id)
@@ -1245,26 +1237,29 @@ async def download_file(track_id: str, filename: str = Query(...),
         }
     )
 
-    # Delete the staged file once the browser has had time to fetch it
-    background_tasks.add_task(cleanup_temp_file, file_path, track_id)
+    # Delete the staged file once the browser has had time to fetch it. A timer
+    # thread, so waiting does not hold one of the request workers.
+    schedule_temp_cleanup(file_path)
 
     return response
 
 
-def cleanup_temp_file(file_path: str, _job_id: str):
-    """Clean up temporary download file after it's been served (local browser downloads).
+def schedule_temp_cleanup(file_path: str) -> None:
+    """Delete a served temp file after TEMP_FILE_CLEANUP_DELAY_SEC, so duplicate
+    requests (extra tabs, extensions, browser retries) still find it."""
 
-    We do not record completed_track_downloads here — that table is for Navidrome
-    library copies only (see download_and_process).
-    """
-    try:
-        # Long delay so duplicate requests (extra tabs, extensions, browser retries) still hit the file
-        time.sleep(max(2, config.TEMP_FILE_CLEANUP_DELAY_SEC))
-        if os.path.exists(file_path):
+    def remove() -> None:
+        try:
             os.remove(file_path)
             print(f"Cleaned up temp file: {file_path}")
-    except Exception as e:
-        print(f"Error cleaning up temp file {file_path}: {e}")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"Error cleaning up temp file {file_path}: {e}")
+
+    timer = threading.Timer(max(2, config.TEMP_FILE_CLEANUP_DELAY_SEC), remove)
+    timer.daemon = True
+    timer.start()
 
 
 @app.get("/api/navidrome/libraries")
@@ -1274,7 +1269,7 @@ async def list_navidrome_libraries():
 
 
 @app.get("/api/track/{track_id}/exists")
-async def check_track_exists(
+def check_track_exists(
     track_id: str,
     provider: Optional[str] = Query(None),
     location: str = Query("local"),

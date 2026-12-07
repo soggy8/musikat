@@ -20,3 +20,16 @@ def pytest_configure(config) -> None:
     os.environ["NAVIDROME_MUSIC_PATH"] = str(root / "navidrome")
     os.environ["NAVIDROME_SYNC_ENABLED"] = "false"
     os.environ["LYRICS_ENABLED"] = "false"  # no LRCLIB calls from tests
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _clear_catalog_caches():
+    """Catalog responses are cached in-process; keep tests independent."""
+    from services import deezer
+
+    deezer.clear_cache()
+    yield
+    deezer.clear_cache()
