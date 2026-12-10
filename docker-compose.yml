@@ -63,7 +63,7 @@ services:
   #   restart: unless-stopped
   #   ports:
   #     - "5030:5030"
-  #     - "50300:50300"  # Soulseek peers connect here; forward it on your router for faster downloads
+  #     - "50300:50300"  # Soulseek peers connect here: keep it published (most peers can't send files without it); forwarding it on your router helps more
   #   environment:
   #     - PUID=1000  # same user as musikat, so it can move finished files
   #     - PGID=1000

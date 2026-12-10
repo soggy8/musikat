@@ -156,6 +156,7 @@ YouTube only has lossy audio. To get FLAC files, Musikat can download from the S
 1. Run slskd. With Docker Compose, uncomment the `slskd` service in `docker-compose.yml`, fill in a Soulseek username and password, and set an API key: put `SLSKD_API_KEY=<16+ characters>` in a `.env` file next to `docker-compose.yml` (for slskd) and in `backend/.env` (for Musikat).
 2. Uncomment the Soulseek lines in the `musikat` service: the `./slskd/downloads:/slskd-downloads` volume, `SLSKD_URL` and `SLSKD_DOWNLOADS_DIR`.
 3. Use the same `PUID`/`PGID` for both containers, so Musikat can move finished files out of slskd's folder.
+4. Keep slskd's port `50300` published (the example does). Peers connect to it to send files; without it most downloads fail with "The wait timed out after 5000 milliseconds" and fall back to YouTube. Forwarding it on your router as well lets even more peers reach you.
 
 | Variable | Description |
 |----------|-------------|
