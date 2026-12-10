@@ -22,6 +22,7 @@ def pytest_configure(config) -> None:
     os.environ["LYRICS_ENABLED"] = "false"  # no LRCLIB calls from tests
     os.environ["SOUNDCLOUD_ENABLED"] = "false"  # no SoundCloud searches when a fake YouTube fails
     os.environ["SUBSCRIPTION_CHECK_HOURS"] = "0"  # tests run checks themselves
+    os.environ["MUSICBRAINZ_IDS"] = "false"  # no MusicBrainz calls from tests
 
 
 import pytest

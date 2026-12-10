@@ -29,6 +29,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **"In library" marks:** songs, albums and artists already in your Navidrome library are marked, even when their files are named differently or are in another format. Albums you only partly have offer "Download missing".
 - Web UI with toasts, a download queue that folds into a corner button, and status polling
 - **Install as an app:** on a phone, "Add to Home Screen" (Safari) or "Install app" (Chrome) opens Musikat full screen with its own icon. Works behind a reverse-proxy subpath and with `AUTH_PASSWORD` (the manifest and icons are the only public files).
+- **Even volume and MusicBrainz IDs:** every download gets ReplayGain track gain, measured from the audio, and its MusicBrainz recording ID (`REPLAYGAIN`, `MUSICBRAINZ_IDS`).
 - **Share to Musikat:** installed on Android, Musikat appears in the share menu. Share a song, artist, album or playlist from Spotify, Deezer or YouTube (or just a song name) and it opens right at that song, artist or list. Song and artist links can also be pasted into the search box. Spotify links work without Spotify credentials: Musikat reads the song's name from its public page and searches your catalog.
 - Background **library sync** (optional): scan Navidrome folders and align “already downloaded” state with the catalog
 
@@ -138,6 +139,8 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `DOWNLOAD_DIR` | Server temp/staging for downloads (default `./downloads`) |
 | `OUTPUT_FORMAT` / `AUDIO_QUALITY` | Default format and bitrate. `m4a` (default) keeps YouTube's original audio with no re-encoding; `mp3`, `opus` and `ogg` are re-encoded at `AUDIO_QUALITY` kbps (default `192`). YouTube audio is lossy, so `flac` only makes files bigger. |
 | `LYRICS_ENABLED` | Embed lyrics from LRCLIB in downloaded files (default `true`) |
+| `REPLAYGAIN` | Measure each file's loudness and write ReplayGain track gain (and `R128_TRACK_GAIN` for Opus), so players that support it play songs at even volume (default `true`) |
+| `MUSICBRAINZ_IDS` | Look up the song's MusicBrainz recording ID by its ISRC and write it, so Navidrome sends exact IDs with ListenBrainz scrobbles (default `true`; at most one request per second). Album and artist IDs are not written: Navidrome groups by them and would split albums and artists that also have older untagged files |
 | `MAX_CONCURRENT_DOWNLOADS` | Downloads that run at the same time; the rest wait in a queue (default `2`) |
 | `YOUTUBE_COOKIES_PATH` | Netscape cookies file for yt-dlp when YouTube blocks requests |
 | `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
