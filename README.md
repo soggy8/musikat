@@ -239,6 +239,8 @@ musikat/
 ├── backend/
 │   ├── app.py               # HTTP API and the page
 │   ├── downloads.py         # download queue and workers
+│   ├── subscriptions.py     # followed artists and synced playlists
+│   ├── upgrade.py           # Upgrade to FLAC
 │   ├── validation.py        # allow-lists for request values
 │   ├── models.py            # request/response bodies
 │   ├── config.py
@@ -246,8 +248,8 @@ musikat/
 │   ├── env.example
 │   ├── static/              # styles.css, js/ (frontend, one file per feature)
 │   ├── templates/           # index.html
-│   ├── services/            # deezer, spotify, youtube, metadata, lyrics, navidrome
-│   ├── utils/               # file_handler, job_store, navidrome_library_sync
+│   ├── services/            # catalogs, download sources, tagging, importers, MusicBrainz, ReplayGain
+│   ├── utils/               # file_handler, job_store, library_index, import_store
 │   ├── scripts/             # match_debug.py: see how a track's YouTube match is scored
 │   └── tests/
 ├── images/
@@ -258,6 +260,16 @@ musikat/
 ├── SETUP.md
 └── README.md
 ```
+
+### Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+The browser tests in `tests/test_ui.py` run the page in Chromium against a real server with a fake catalog. They are skipped unless Playwright is installed: `pip install playwright==1.57.0 && python -m playwright install chromium`, then `pytest -q -m ui` for only those. CI runs both.
 
 ## Troubleshooting
 

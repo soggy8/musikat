@@ -40,3 +40,29 @@ jobs:
 
       - name: Run pytest
         run: pytest -q
+
+  # The page in a real browser (Chromium), against a real server with a fake
+  # catalog and YouTube: search, downloads, albums, following, import, sharing
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies and Chromium
+        run: |
+          pip install -r requirements-dev.txt playwright==1.57.0
+          python -m playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: pytest -q -m ui
