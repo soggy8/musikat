@@ -1,6 +1,6 @@
 # Musikat — Navidrome and local downloads
 
-Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **YouTube** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
+Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **Soulseek** (lossless FLAC, optional) or **YouTube** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
 
 Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER` in `.env`.
 
@@ -17,6 +17,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - Search **Deezer** or **Spotify** for tracks, albums and artists, with results as you type (arrow keys + Enter to pick one)
 - **Artist pages:** see an artist's albums and singles and download the whole discography into a Navidrome library in one click
 - **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
+- **Soulseek (optional):** lossless FLAC downloads through [slskd](https://github.com/slskd/slskd), falling back to YouTube when a song isn't found. See [Soulseek](#soulseek-lossless-downloads).
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
 - Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
@@ -135,6 +136,26 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `API_HOST` / `API_PORT` | Bind address |
 | `CORS_ORIGINS` | Comma-separated allowed origins |
 
+### Soulseek (lossless downloads)
+
+YouTube only has lossy audio. To get FLAC files, Musikat can download from the Soulseek network through [slskd](https://github.com/slskd/slskd), a Soulseek client you run next to it. Each download then searches Soulseek first and picks a file that matches the song's title, artist and length, preferring peers with a free upload slot. If no file matches or the peers don't send it, the download falls back to YouTube (or fails, if you choose **Soulseek only** under **Settings → Source**).
+
+1. Run slskd. With Docker Compose, uncomment the `slskd` service in `docker-compose.yml`, fill in a Soulseek username and password, and set an API key: put `SLSKD_API_KEY=<16+ characters>` in a `.env` file next to `docker-compose.yml` (for slskd) and in `backend/.env` (for Musikat).
+2. Uncomment the Soulseek lines in the `musikat` service: the `./slskd/downloads:/slskd-downloads` volume, `SLSKD_URL` and `SLSKD_DOWNLOADS_DIR`.
+3. Use the same `PUID`/`PGID` for both containers, so Musikat can move finished files out of slskd's folder.
+
+| Variable | Description |
+|----------|-------------|
+| `SLSKD_URL` | slskd's address, e.g. `http://slskd:5030` |
+| `SLSKD_API_KEY` | slskd's API key (`SLSKD_API_KEY` in slskd's own settings) |
+| `SLSKD_DOWNLOADS_DIR` | slskd's downloads folder as Musikat sees it |
+| `SOULSEEK_FORMATS` | File types to take, most wanted first (default `flac`; e.g. `flac,mp3`). MP3 and other lossy files must be 320 kbps. |
+| `SOULSEEK_SEARCH_TIMEOUT_SEC` | How long to collect search results (default `15`) |
+| `SOULSEEK_STALL_TIMEOUT_SEC` | Move on from a peer whose transfer is queued or silent this long (default `60`) |
+| `SOULSEEK_MAX_PEERS` | Peers to try per song before falling back (default `3`) |
+
+Files from Soulseek keep their own format, so **Format** and **Quality** only apply to YouTube downloads. Musikat replaces the uploader's tags with the catalog's. Soulseek is a sharing network: share your library in slskd (the example shares it read-only), since many users don't upload to people who share nothing.
+
 ## Running
 
 ```bash
@@ -155,8 +176,8 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 ## How it works
 
 1. **Search** — Deezer or Spotify returns track/album metadata and IDs.
-2. **Match** — YouTube candidates are chosen (with optional confirmation if confidence is low).
-3. **Download** — yt-dlp fetches audio; FFmpeg converts if needed.
+2. **Match** — with Soulseek set up, slskd searches and the best matching file is chosen; otherwise (or when nothing matches) YouTube candidates are chosen (with optional confirmation if confidence is low).
+3. **Download** — slskd fetches the Soulseek file, or yt-dlp fetches YouTube audio and FFmpeg converts if needed.
 4. **Tag** — Metadata service writes tags and artwork.
 5. **Deliver** — Either serve to the browser or copy into the chosen Navidrome root; optional Navidrome API notification for scanning.
 

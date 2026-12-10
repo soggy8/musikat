@@ -1,7 +1,8 @@
 """The download queue and its workers.
 
-A job goes: catalog lookup -> YouTube search and download into a per-job staging
-folder -> tagging -> copy into the Navidrome library, or kept for the browser to fetch.
+A job goes: catalog lookup -> Soulseek (when set up) or YouTube download into a
+per-job staging folder -> tagging -> copy into the Navidrome library, or kept for
+the browser to fetch.
 Job state lives in utils.job_store, so the UI can poll it.
 """
 
@@ -19,7 +20,13 @@ from fastapi import HTTPException
 
 import config
 from services.errors import CatalogUnavailable
-from services.clients import metadata_service, metadata_service_for, navidrome_service, youtube_service
+from services.clients import (
+    metadata_service,
+    metadata_service_for,
+    navidrome_service,
+    soulseek_service,
+    youtube_service,
+)
 from utils import library_index
 from utils.file_handler import get_download_path, sanitize_filename
 from utils.job_store import get_batch_aggregate, get_job, has_completed_download, record_completed_download, upsert_job
@@ -89,7 +96,9 @@ def physical_track_file_exists(
     if location != "navidrome":
         return False
     root = resolve_navidrome_library_path_optional(navidrome_library_path)
-    return navidrome_service.track_file_exists(track_info, output_format, root)
+    # Soulseek files keep their own format, so a FLAC from there counts too
+    extensions = [output_format] + (config.SOULSEEK_FORMATS if soulseek_service else [])
+    return any(navidrome_service.track_file_exists(track_info, ext, root) for ext in dict.fromkeys(extensions))
 
 
 def _remove_empty_dir(path: str) -> None:
@@ -265,6 +274,15 @@ def _deliver(
         record_completed_download(*record)
 
 
+def _from_soulseek(track_id: str, track_info: Dict, download_path: str) -> Dict:
+    """Soulseek step of a job; its progress fills 30-80% of the bar."""
+    def progress(pct: int, message: str) -> None:
+        upsert_job(track_id, status="processing", message=message, stage="downloading",
+                   progress=30 + max(0, min(pct, 100)) // 2)
+
+    return soulseek_service.search_and_download(track_info, os.path.splitext(download_path)[0], progress)
+
+
 def download_and_process(
     track_id: str,
     location: str = "local",
@@ -274,10 +292,12 @@ def download_and_process(
     metadata_provider: str = "deezer",
     max_retries: int = 0,
     navidrome_library_path: Optional[str] = None,
+    source: str = "auto",
 ):
-    """Worker: look up a catalog track, find and download it from YouTube, tag it, deliver it.
+    """Worker: look up a catalog track, download it from Soulseek or YouTube, tag it, deliver it.
 
     navidrome_library_path: resolved absolute root when location is navidrome (must be allowlisted).
+    source: "auto" tries Soulseek first when it is set up; a chosen YouTube video always uses YouTube.
     """
     output_format = output_format or DEFAULT_FORMAT
     audio_quality = audio_quality or config.AUDIO_QUALITY
@@ -304,6 +324,23 @@ def download_and_process(
         download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)
         print(f"Downloading track {track_id} ({location}): {download_path}")
 
+        note = ""
+        if soulseek_service and not video_id and source in ("auto", "soulseek"):
+            result = _from_soulseek(track_id, track_info, download_path)
+            if result.get("success"):
+                upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
+                # Replace the uploader's tags, which may belong to another release
+                tagged = metadata_service.apply_metadata(result["file_path"], track_info, replace=True)
+                note = f" (from Soulseek, {result['format'].upper()})" + ("" if tagged else TAGS_FAILED_NOTE)
+                _deliver(track_id, result["file_path"], track_info, location, navidrome_library_path,
+                         note=note, record=(track_id, metadata_provider))
+                return
+            if source == "soulseek":
+                _fail(track_id, f"Soulseek: {result.get('error')}")
+                return
+            print(f"Soulseek failed for {track_id} ({result.get('error')}); trying YouTube")
+            note = f" (from YouTube; Soulseek: {result.get('error')})"
+
         max_attempts = 1 + clamp_download_retries(max_retries)
         download_result: Dict = {}
         for attempt in range(max_attempts):
@@ -327,7 +364,7 @@ def download_and_process(
         upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
         tagged = metadata_service.apply_metadata(download_result['file_path'], track_info)
         # Shown with the result so a likely wrong match can be checked
-        note = (
+        note += (
             f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
             if download_result.get("low_confidence") else ""
         ) + ("" if tagged else TAGS_FAILED_NOTE)
@@ -443,6 +480,7 @@ def plan_track_batch(
     navidrome_path: Optional[str],
     kind: str = "album",
     album_artist: Optional[str] = None,
+    source: str = "auto",
 ) -> Dict:
     """Queue every track of an album or playlist that is not downloaded yet; never raises.
 
@@ -519,6 +557,7 @@ def plan_track_batch(
             provider,
             max_retries,
             navidrome_path,
+            source,
         )
     return {"queued": to_queue, "skipped_library": skipped_library,
             "skipped_inflight": skipped_inflight, "already_running": False}
@@ -546,6 +585,7 @@ def queue_track_batch(
     navidrome_library: Optional[str],
     kind: str = "album",
     album_artist: Optional[str] = None,
+    source: str = "auto",
 ) -> Dict:
     """Queue an album or playlist for an API request (HTTP 400 when nothing is left to queue)."""
     location = location if location in ["local", "navidrome"] else "local"
@@ -562,6 +602,7 @@ def queue_track_batch(
     result = plan_track_batch(
         batch_id, title, artist, tracks, provider, location, output_format, quality,
         clamp_download_retries(max_retries), navidrome_path, kind=kind, album_artist=album_artist,
+        source=source,
     )
     if result["already_running"]:
         return {

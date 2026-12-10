@@ -42,6 +42,19 @@ def resolve_quality(raw: Optional[str]) -> Optional[str]:
     raise HTTPException(status_code=400, detail="Unsupported quality. Use a bitrate from 32 to 320, or 'lossless'.")
 
 
+# Where downloads come from. "auto": Soulseek first when it is set up, then YouTube.
+ALLOWED_SOURCES = ("auto", "soulseek", "youtube")
+
+
+def resolve_source(raw: Optional[str]) -> str:
+    source = (raw or "auto").strip().lower()
+    if source not in ALLOWED_SOURCES:
+        raise HTTPException(status_code=400, detail=f"Unsupported source. Use one of: {', '.join(ALLOWED_SOURCES)}")
+    if source == "soulseek" and not config.SOULSEEK_ENABLED:
+        raise HTTPException(status_code=400, detail="Soulseek is not set up on this server (see SLSKD_URL).")
+    return source
+
+
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 
 

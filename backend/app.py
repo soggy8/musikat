@@ -76,6 +76,7 @@ from validation import (  # noqa: E402
     resolve_metadata_provider,
     resolve_navidrome_library_path_optional,
     resolve_quality,
+    resolve_source,
 )
 
 def get_metadata_service(provider: str):
@@ -337,6 +338,7 @@ def download_track(request: DownloadRequest):
 
     output_format = resolve_format(request.format)
     quality = resolve_quality(request.quality)
+    source = resolve_source(request.source)
     if request.video_id and not VIDEO_ID_RE.match(request.video_id):
         raise HTTPException(status_code=400, detail="Invalid YouTube video id")
     navidrome_path: Optional[str] = None
@@ -372,6 +374,7 @@ def download_track(request: DownloadRequest):
         provider,
         clamp_download_retries(request.max_retries),
         navidrome_path,
+        source,
     )
 
     return {
@@ -478,6 +481,7 @@ def download_album(request: AlbumDownloadRequest):
         request.album_id, album["name"], album["artist"], album["tracks"],
         provider, request.location, request.format, request.quality, request.max_retries,
         request.navidrome_library, album_artist=(album.get("artists") or [album["artist"]])[0],
+        source=resolve_source(request.source),
     )
     return {**result, "album_id": request.album_id}
 
@@ -507,6 +511,7 @@ def download_artist(request: ArtistDownloadRequest):
     if location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
     max_retries = clamp_download_retries(request.max_retries)
+    source = resolve_source(request.source)
     artist_name = artist.get("name") or "Artist"
 
     albums_out = []
@@ -526,7 +531,7 @@ def download_artist(request: ArtistDownloadRequest):
         result = plan_track_batch(
             album_id, album["name"], album["artist"], album["tracks"], provider, location,
             output_format, quality, max_retries, navidrome_path,
-            album_artist=(album.get("artists") or [album["artist"]])[0],
+            album_artist=(album.get("artists") or [album["artist"]])[0], source=source,
         )
         skipped_library += result["skipped_library"]
         skipped_inflight += result["skipped_inflight"]
@@ -608,6 +613,7 @@ def download_playlist(request: PlaylistDownloadRequest):
         f"{provider}-{request.playlist_id}", playlist["name"], playlist["artist"], playlist["tracks"],
         provider, request.location, request.format, request.quality,
         request.max_retries, request.navidrome_library, kind="playlist",
+        source=resolve_source(request.source),
     )
     return {**result, "playlist_id": request.playlist_id}
 
@@ -852,7 +858,10 @@ async def get_available_formats():
             {"value": "lossless", "label": "Lossless", "description": "FLAC only"}
         ],
         "default_format": DEFAULT_FORMAT,
-        "default_quality": config.AUDIO_QUALITY
+        "default_quality": config.AUDIO_QUALITY,
+        # Soulseek files keep their own format; the format above is for YouTube downloads
+        "soulseek_enabled": config.SOULSEEK_ENABLED,
+        "soulseek_formats": config.SOULSEEK_FORMATS if config.SOULSEEK_ENABLED else [],
     }
 
 @app.get("/api/health")
@@ -865,6 +874,7 @@ async def health_check(request: Request):
         "status": "healthy",
         "default_metadata_provider": config.DEFAULT_METADATA_PROVIDER,
         "spotify_configured": spotify_service is not None,
+        "soulseek_configured": config.SOULSEEK_ENABLED,
         "navidrome_path": config.NAVIDROME_MUSIC_PATH,
         "navidrome_libraries": config.navidrome_libraries_public(),
     }

@@ -142,6 +142,14 @@
                             <option value="local">Loading libraries…</option>
                         </select>
                     </div>
+                    <div class="settings-row hidden" id="downloadSourceRow">
+                        <label for="downloadSource">Source</label>
+                        <select id="downloadSource" class="download-select" title="Soulseek files keep their own format (for example FLAC); Format and Quality below apply to YouTube downloads">
+                            <option value="auto">Soulseek, then YouTube if not found</option>
+                            <option value="soulseek">Soulseek only</option>
+                            <option value="youtube">YouTube only</option>
+                        </select>
+                    </div>
                     <div class="settings-row">
                         <label for="audioFormat">Format</label>
                         <select id="audioFormat" class="download-select">

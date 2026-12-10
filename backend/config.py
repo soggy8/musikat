@@ -116,6 +116,27 @@ LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "t
 # YouTube Configuration
 YOUTUBE_COOKIES_PATH = _path(os.getenv("YOUTUBE_COOKIES_PATH")) if os.getenv("YOUTUBE_COOKIES_PATH", "").strip() else ""  # Path to YouTube cookies file (Netscape format) for yt-dlp
 
+# Soulseek through slskd (https://github.com/slskd/slskd), optional. When set up,
+# downloads try Soulseek first (lossless files) and fall back to YouTube.
+SLSKD_URL = os.getenv("SLSKD_URL", "").strip().rstrip("/")
+SLSKD_API_KEY = os.getenv("SLSKD_API_KEY", "").strip()
+# slskd's downloads folder as this app sees it (a shared Docker volume)
+SLSKD_DOWNLOADS_DIR = _path(os.getenv("SLSKD_DOWNLOADS_DIR")) if os.getenv("SLSKD_DOWNLOADS_DIR", "").strip() else ""
+# File types to take from Soulseek, most wanted first. Lossy files need 320 kbps.
+SOULSEEK_FORMATS = [
+    f for f in (x.strip().lower().lstrip(".") for x in os.getenv("SOULSEEK_FORMATS", "flac").split(","))
+    if f in ("flac", "mp3", "m4a", "ogg", "opus")
+] or ["flac"]
+# Seconds slskd collects search results
+SOULSEEK_SEARCH_TIMEOUT_SEC = max(5, _number("SOULSEEK_SEARCH_TIMEOUT_SEC", "15"))
+# Give up on a peer whose transfer has not moved for this long (queued or stalled)
+SOULSEEK_STALL_TIMEOUT_SEC = max(10, _number("SOULSEEK_STALL_TIMEOUT_SEC", "60"))
+# Peers to try per track before falling back to YouTube
+SOULSEEK_MAX_PEERS = max(1, _number("SOULSEEK_MAX_PEERS", "3"))
+SOULSEEK_ENABLED = bool(SLSKD_URL and SLSKD_API_KEY and SLSKD_DOWNLOADS_DIR)
+if SLSKD_URL and not SOULSEEK_ENABLED:
+    print("Soulseek is off: SLSKD_URL is set, but SLSKD_API_KEY or SLSKD_DOWNLOADS_DIR is missing")
+
 # Optional login (HTTP Basic auth). When AUTH_PASSWORD is set, every page and API
 # call except /api/health needs AUTH_USERNAME / AUTH_PASSWORD. API clients can send
 # them as Basic auth, or the password alone as "Authorization: Bearer <password>".

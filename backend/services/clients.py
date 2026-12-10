@@ -2,9 +2,12 @@
 
 from typing import Optional
 
+import config
+
 from services.deezer import DeezerService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
+from services.soulseek import SoulseekService
 from services.spotify import SpotifyService
 from services.youtube import YouTubeService
 
@@ -25,6 +28,13 @@ metadata_service = MetadataService()
 
 
 navidrome_service = NavidromeService()
+
+
+# None unless SLSKD_URL, SLSKD_API_KEY and SLSKD_DOWNLOADS_DIR are set
+soulseek_service = (
+    SoulseekService(config.SLSKD_URL, config.SLSKD_API_KEY, config.SLSKD_DOWNLOADS_DIR)
+    if config.SOULSEEK_ENABLED else None
+)
 
 
 def metadata_service_for(provider: str) -> Optional[object]:

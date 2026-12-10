@@ -28,6 +28,7 @@ class DownloadRequest(BaseModel):
     provider: Optional[str] = None  # "deezer" | "spotify"
     max_retries: Optional[int] = 0  # Extra attempts if YouTube download fails (0–5)
     navidrome_library: Optional[str] = None  # Absolute path; must match server config (see GET /api/navidrome/libraries)
+    source: Optional[str] = None  # "auto" (default) | "soulseek" | "youtube"
 
 
 class AlbumDownloadRequest(BaseModel):
@@ -38,6 +39,7 @@ class AlbumDownloadRequest(BaseModel):
     provider: Optional[str] = None  # "deezer" | "spotify"
     max_retries: Optional[int] = 0  # Extra attempts per track if YouTube download fails (0–5)
     navidrome_library: Optional[str] = None
+    source: Optional[str] = None
 
 
 class ReverseLookupRequest(BaseModel):
@@ -78,6 +80,7 @@ class PlaylistDownloadRequest(BaseModel):
     quality: Optional[str] = None
     max_retries: Optional[int] = 0
     navidrome_library: Optional[str] = None
+    source: Optional[str] = None
 
 
 class ArtistDownloadRequest(BaseModel):
@@ -88,6 +91,7 @@ class ArtistDownloadRequest(BaseModel):
     provider: Optional[str] = None  # "deezer" | "spotify"
     max_retries: Optional[int] = 0
     navidrome_library: Optional[str] = None
+    source: Optional[str] = None  # "auto" | "soulseek" | "youtube"
 
 
 class TrackExistsItem(BaseModel):

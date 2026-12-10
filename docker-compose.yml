@@ -26,6 +26,8 @@ services:
       # Mount YouTube cookies file (optional, for bypassing bot detection)
       # Uncomment and set path to your cookies file:
       # - /path/to/youtube_cookies.txt:/app/youtube_cookies.txt:ro
+      # Soulseek (optional): slskd's downloads folder, see the slskd service below
+      # - ./slskd/downloads:/slskd-downloads:rw
     environment:
       # Run as your user instead of root so new files match the rest of your
       # library (find yours with `id`). Unset = root.
@@ -43,11 +45,38 @@ services:
       # YouTube cookies file path (optional, for bypassing bot detection)
       # Set this if you mounted a cookies file volume above
       # - YOUTUBE_COOKIES_PATH=/app/youtube_cookies.txt
+      # Soulseek (optional): set SLSKD_API_KEY in backend/.env to the same key as below
+      # - SLSKD_URL=http://slskd:5030
+      # - SLSKD_DOWNLOADS_DIR=/slskd-downloads
     # Uncomment if Navidrome is on Linux host (may need 172.17.0.1 instead of host.docker.internal)
     # extra_hosts:
     #   - "host.docker.internal:host-gateway"
     networks:
       - music-network
+
+  # Soulseek client for lossless (FLAC) downloads. Optional: uncomment this service,
+  # the two Soulseek lines in musikat above, and set SLSKD_API_KEY in backend/.env.
+  # Web UI on port 5030 (login slskd / slskd; change it).
+  # slskd:
+  #   image: slskd/slskd:latest
+  #   container_name: slskd
+  #   restart: unless-stopped
+  #   ports:
+  #     - "5030:5030"
+  #     - "50300:50300"  # Soulseek peers connect here; forward it on your router for faster downloads
+  #   environment:
+  #     - PUID=1000  # same user as musikat, so it can move finished files
+  #     - PGID=1000
+  #     - SLSKD_SLSK_USERNAME=pick-a-soulseek-name  # created on first login if free
+  #     - SLSKD_SLSK_PASSWORD=pick-a-password
+  #     - SLSKD_API_KEY=${SLSKD_API_KEY}  # 16+ characters, e.g. from `openssl rand -hex 24`
+  #     # Share your library (read only): many Soulseek users won't upload to people who share nothing
+  #     - SLSKD_SHARED_DIR=/music
+  #   volumes:
+  #     - ./slskd:/app
+  #     - ./navidrome-music:/music:ro
+  #   networks:
+  #     - music-network
 
 networks:
   music-network:

@@ -94,6 +94,7 @@ async function downloadTrack(track, selectedVideoId = null) {
                 quality: quality,
                 provider: provider,
                 max_retries: getDownloadMaxRetries(),
+                source: getDownloadSource(),
                 ...navidromeLibraryField(place),
             }),
         });

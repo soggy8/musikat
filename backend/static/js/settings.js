@@ -37,6 +37,24 @@ function getDownloadMaxRetries() {
     return el && el.checked ? 2 : 0;
 }
 
+// "auto" | "soulseek" | "youtube"; only offered when the server has Soulseek set up
+function getDownloadSource() {
+    const row = document.getElementById('downloadSourceRow');
+    const el = document.getElementById('downloadSource');
+    return row && !row.classList.contains('hidden') && el ? el.value : 'auto';
+}
+
+function initDownloadSource(enabled, formats) {
+    const row = document.getElementById('downloadSourceRow');
+    const el = document.getElementById('downloadSource');
+    if (!row || !el || !enabled) return;
+    row.classList.remove('hidden');
+    const kinds = (formats || []).map(f => f.toUpperCase()).join('/');
+    if (kinds) el.options[0].textContent = `Soulseek (${kinds}), then YouTube if not found`;
+    selectIfPresent(el, loadSetting(SETTINGS_STORAGE.source), 'auto');
+    el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.source, el.value));
+}
+
 function initRetrySetting() {
     const el = document.getElementById('autoRetryDownload');
     if (!el) return;
@@ -188,6 +206,7 @@ async function loadFormatOptions() {
             availableQualities = data.qualities || [];
             defaultFormat = data.default_format || 'm4a';
             defaultQuality = data.default_quality || '192';
+            initDownloadSource(data.soulseek_enabled, data.soulseek_formats);
             
             audioFormatSelect.innerHTML = availableFormats.map(fmt =>
                 `<option value="${escapeHtml(fmt.value)}">${escapeHtml(fmt.label)} - ${escapeHtml(fmt.description)}</option>`

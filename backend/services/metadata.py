@@ -2,6 +2,7 @@ import base64
 from pathlib import Path
 from typing import Dict, Optional
 
+import mutagen
 import requests
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK, TSRC, USLT
@@ -42,8 +43,11 @@ def _image_mime(data: bytes) -> Optional[str]:
 
 
 class MetadataService:
-    def apply_metadata(self, file_path: str, track_info: Dict) -> bool:
-        """Write tags, cover art and lyrics. Never modifies track_info."""
+    def apply_metadata(self, file_path: str, track_info: Dict, replace: bool = False) -> bool:
+        """Write tags, cover art and lyrics. Never modifies track_info.
+
+        replace: remove the file's existing tags first (files from Soulseek carry the
+        uploader's tags, which can name another release or hold stale IDs)."""
         file_ext = Path(file_path).suffix.lower()
         writers = {
             ".mp3": self._apply_mp3_metadata,
@@ -58,11 +62,24 @@ class MetadataService:
             return False
         try:
             tags = self._collect(track_info)
+            if replace:
+                self._clear_tags(file_path)
             writer(file_path, tags)
             return True
         except Exception as e:
             print(f"Error applying metadata to {file_path}: {e}")
             return False
+
+    @staticmethod
+    def _clear_tags(file_path: str) -> None:
+        audio = mutagen.File(file_path)
+        if audio is None:
+            return
+        if isinstance(audio, FLAC):
+            audio.clear_pictures()
+        if audio.tags is not None:
+            audio.tags.clear()
+        audio.save()
 
     def _collect(self, track_info: Dict) -> Dict:
         """Normalized tag values shared by every format."""

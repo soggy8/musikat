@@ -136,6 +136,7 @@ async function startAlbumDownload(collection, options = {}) {
                 quality: quality,
                 provider: provider,
                 max_retries: getDownloadMaxRetries(),
+                source: getDownloadSource(),
                 ...navidromeLibraryField(place),
             })
         });
@@ -275,6 +276,7 @@ async function startArtistDownload(artist) {
                 quality: quality,
                 provider: getMetadataProvider(),
                 max_retries: getDownloadMaxRetries(),
+                source: getDownloadSource(),
                 ...navidromeLibraryField(place),
             })
         });
