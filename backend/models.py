@@ -96,6 +96,12 @@ class SubscriptionRequest(BaseModel):
     source: Optional[str] = None
 
 
+class UpgradeRequest(BaseModel):
+    """Files to replace with FLAC: paths relative to the Navidrome library."""
+    paths: List[str] = Field(..., min_length=1, max_length=500)
+    navidrome_library: Optional[str] = None
+
+
 class ImportRequest(BaseModel):
     """A song list to match to the catalog. kind: csv, m3u (text holds the file),
     listenbrainz_playlist (value is a link), listenbrainz_loved, listenbrainz_top,

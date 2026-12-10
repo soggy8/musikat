@@ -40,6 +40,7 @@ from models import (  # noqa: E402
     ImportDownloadRequest,
     ImportRequest,
     SubscriptionRequest,
+    UpgradeRequest,
     DownloadRequest,
     LinkResolveRequest,
     PlaylistDownloadRequest,
@@ -66,6 +67,7 @@ from utils.job_store import (  # noqa: E402
     upsert_job,
 )
 import subscriptions  # noqa: E402
+import upgrade  # noqa: E402
 from utils import import_store, library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
 from validation import (  # noqa: E402
@@ -758,6 +760,61 @@ def download_import(import_id: str, request: ImportDownloadRequest):
         kind="playlist", source=resolve_source(request.source),
     )
     return {**result, "batch_id": f"import-{import_id}"}
+
+
+# ============ UPGRADE TO FLAC ============
+
+def _require_soulseek():
+    from services import clients
+
+    if not clients.soulseek_service:
+        raise HTTPException(status_code=400, detail="Upgrading to FLAC needs Soulseek (see SLSKD_URL in the README).")
+    return clients.soulseek_service
+
+
+@app.get("/api/upgrade/files")
+def upgrade_files(navidrome_library: Optional[str] = None, q: str = "", offset: int = 0,
+                  limit: int = Query(100, ge=1, le=500)):
+    """Lossy files in a Navidrome library, with the state of any upgrade already started."""
+    root = resolve_navidrome_library_path_optional(navidrome_library)
+    found = library_index.lossy_files(root, q, limit, max(0, offset))
+    files = []
+    for f in found["files"]:
+        job = get_job(upgrade.job_id_for(f["path"]))
+        files.append({
+            "path": os.path.relpath(f["path"], root),
+            "artist": f["artist"], "album": f["album"], "title": f["title"],
+            "ext": (f["ext"] or "").lstrip("."), "size": f["size"],
+            "job_status": job["status"] if job else None,
+        })
+    from services import clients
+
+    return {"total": found["total"], "files": files, "soulseek_enabled": bool(clients.soulseek_service)}
+
+
+@app.post("/api/upgrade")
+def start_upgrade(request: UpgradeRequest):
+    """Queue FLAC upgrades; each file becomes a job (id "upgrade:…") in the download queue."""
+    soulseek = _require_soulseek()
+    root = resolve_navidrome_library_path_optional(request.navidrome_library)
+    paths = upgrade.resolve_paths(root, request.paths)
+    if not paths:
+        raise HTTPException(status_code=400, detail="None of those files are lossy files in this library.")
+    queued, skipped = [], 0
+    for path in paths:
+        job_id = upgrade.job_id_for(path)
+        job = get_job(job_id)
+        if job and job["status"] in ("queued", "processing"):
+            skipped += 1
+            continue
+        title = os.path.splitext(os.path.basename(path))[0]
+        upsert_job(job_id, status="queued", message="Waiting to look for a FLAC...", stage="queued", progress=0)
+        submit_download(upgrade.upgrade_file, job_id, path, soulseek)
+        queued.append({"job_id": job_id, "path": os.path.relpath(path, root), "name": title})
+    message = f"Looking for FLAC versions of {len(queued)} file(s)"
+    if skipped:
+        message += f" ({skipped} already in progress)"
+    return {"queued": queued, "message": message}
 
 
 # ============ FOLLOWED ARTISTS AND SYNCED PLAYLISTS ============

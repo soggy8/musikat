@@ -401,6 +401,34 @@ def index_stats() -> Dict[str, Any]:
     }
 
 
+LOSSY_EXTENSIONS = (".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wma")
+
+
+def lossy_files(root: str, query: str = "", limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+    """Lossy files in one library (for "Upgrade to FLAC"), sorted by artist, album, title.
+    query matches artist, album or title words."""
+    init_library_index_db()
+    where = f"root = ? AND ext IN ({','.join('?' * len(LOSSY_EXTENSIONS))})"
+    params: List[Any] = [os.path.normpath(root), *LOSSY_EXTENSIONS]
+    for word in filter(None, (normalize_text(w) for w in (query or "").split())):
+        where += " AND (n_artist LIKE ? OR n_album LIKE ? OR n_title LIKE ?)"
+        params += [f"%{word}%"] * 3
+    conn = _db()
+    total = conn.execute(f"SELECT COUNT(*) AS n FROM library_files WHERE {where}", params).fetchone()["n"]
+    rows = conn.execute(
+        f"SELECT path, artist, album, title, ext, size FROM library_files WHERE {where} "
+        "ORDER BY n_artist, n_album, path LIMIT ? OFFSET ?",
+        [*params, limit, offset],
+    ).fetchall()
+    return {"total": total, "files": [dict(r) for r in rows]}
+
+
+def remove_file(file_path: str) -> None:
+    conn = _db()
+    with conn:
+        conn.execute("DELETE FROM library_files WHERE path = ?", (str(file_path),))
+
+
 # ============ BACKGROUND REFRESH ============
 
 def start_library_index_background() -> None:

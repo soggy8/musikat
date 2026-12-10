@@ -306,11 +306,14 @@ class SoulseekService:
 
     # --- the whole step ---------------------------------------------------
     def search_and_download(self, track_info: Dict, dest_base: str,
-                            progress: Callable[[int, str], None] = lambda p, m: None) -> Dict:
-        """dest_base: staging path without extension; the file keeps its own format."""
+                            progress: Callable[[int, str], None] = lambda p, m: None,
+                            formats: Optional[List[str]] = None) -> Dict:
+        """dest_base: staging path without extension; the file keeps its own format.
+        formats: file types to take, best first (default SOULSEEK_FORMATS)."""
         try:
             progress(0, "Searching Soulseek...")
-            candidates = rank_candidates(self.search(search_text(track_info)), track_info, config.SOULSEEK_FORMATS)
+            candidates = rank_candidates(self.search(search_text(track_info)), track_info,
+                                         formats or config.SOULSEEK_FORMATS)
         except SoulseekError as e:
             return {"success": False, "error": str(e)}
         if not candidates:

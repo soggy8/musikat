@@ -213,6 +213,7 @@ async function loadFormatOptions() {
             defaultFormat = data.default_format || 'm4a';
             defaultQuality = data.default_quality || '192';
             initDownloadSource(data.soulseek_enabled, data.soulseek_formats, data.soundcloud_enabled);
+            document.getElementById('upgradeRow')?.classList.toggle('hidden', !data.soulseek_enabled);
             
             audioFormatSelect.innerHTML = availableFormats.map(fmt =>
                 `<option value="${escapeHtml(fmt.value)}">${escapeHtml(fmt.label)} - ${escapeHtml(fmt.description)}</option>`

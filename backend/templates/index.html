@@ -258,11 +258,39 @@
                         <p class="settings-hint" id="libraryIndexStats">Finds songs already in your Navidrome library, whatever their file names or format.</p>
                         <button type="button" id="rescanLibraryBtn" class="btn btn-secondary" title="Scan your music folders again so 'In library' marks are up to date">Rescan library now</button>
                     </div>
+                    <div class="settings-row hidden" id="upgradeRow">
+                        <label>Upgrade to FLAC</label>
+                        <p class="settings-hint">Replace MP3, M4A and other lossy files in your library with FLAC from Soulseek. Tags and covers are kept.</p>
+                        <button type="button" id="openUpgradeBtn" class="btn btn-secondary">Choose files…</button>
+                    </div>
                 </div>
             </div>
         </div>
 
         <!-- Album Detail Modal -->
+        <div id="upgradeModal" class="modal hidden" role="dialog" aria-labelledby="upgradeModalTitle">
+            <div class="modal-content modal-large">
+                <div class="modal-header">
+                    <h2 id="upgradeModalTitle">Upgrade to FLAC</h2>
+                    <button class="modal-close" id="upgradeModalClose" aria-label="Close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="settings-hint upgrade-note">A FLAC is only used when its title, artist and length match the file. Navidrome sees it as a new file, so play counts and stars on the old one don't carry over.</p>
+                    <div class="upgrade-toolbar">
+                        <input type="search" id="upgradeSearch" class="text-input" placeholder="Filter by artist, album or title" autocomplete="off">
+                        <label class="checkbox-label"><input type="checkbox" id="upgradeSelectAll"> All shown</label>
+                    </div>
+                    <p id="upgradeCount" class="settings-hint"></p>
+                    <ul id="upgradeList" class="import-list upgrade-list"></ul>
+                    <button type="button" id="upgradeMoreBtn" class="btn btn-secondary hidden">Show more</button>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" id="upgradeCloseBtn">Close</button>
+                    <button class="btn btn-primary" id="upgradeStartBtn" disabled>Upgrade</button>
+                </div>
+            </div>
+        </div>
+
         <div id="albumModal" class="modal hidden">
             <div class="modal-content modal-large">
                 <div class="modal-header">
@@ -311,6 +339,7 @@
     <script src="{{ url_for('static', path='js/collections.js') }}"></script>
     <script src="{{ url_for('static', path='js/import.js') }}"></script>
     <script src="{{ url_for('static', path='js/following.js') }}"></script>
+    <script src="{{ url_for('static', path='js/upgrade.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>
 </body>
 </html>

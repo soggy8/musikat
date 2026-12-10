@@ -264,6 +264,8 @@ async function fetchLocalTrackFileOnce(trackId, downloadUrl, filePath) {
 function attachRetryButton(trackId, track) {
     const statusItem = document.getElementById(`status-${trackId}`);
     if (!statusItem) return;
+    // FLAC upgrades are retried from Settings → Upgrade to FLAC, not as a song download
+    if (String(trackId).startsWith('upgrade:')) return;
     const existing = statusItem.querySelector('.status-actions');
     if (existing) existing.remove();
     const row = document.createElement('div');
@@ -350,7 +352,8 @@ function pollDownloadStatus(trackId, track) {
                         }
                     }
                     showToast(status.stage === 'skipped' ? `Already in library: ${track.name || 'track'}`
-                        : `Downloaded: ${track.name || 'track'}`, 'success');
+                        : String(trackId).startsWith('upgrade:') ? `Upgraded to FLAC: ${track.name || 'file'}`
+                            : `Downloaded: ${track.name || 'track'}`, 'success');
                     if (status.download_url) {
                         const ok = await fetchLocalTrackFileOnce(trackId, status.download_url, status.file_path);
                         if (ok) {

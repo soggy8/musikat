@@ -1749,3 +1749,28 @@ button.album-card {
         justify-content: flex-end;
     }
 }
+
+/* ============ Upgrade to FLAC ============ */
+
+.upgrade-note {
+    margin-bottom: 12px;
+}
+
+.upgrade-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.upgrade-toolbar .text-input {
+    flex: 1;
+}
+
+.upgrade-list {
+    max-height: 50vh;
+}
+
+#upgradeMoreBtn {
+    margin-top: -4px;
+}

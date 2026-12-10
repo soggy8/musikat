@@ -18,6 +18,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **Artist pages:** see an artist's albums and singles and download the whole discography into a Navidrome library in one click
 - **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
 - **Soulseek (optional):** lossless FLAC downloads through [slskd](https://github.com/slskd/slskd), falling back to YouTube when a song isn't found. See [Soulseek](#soulseek-lossless-downloads).
+- **Upgrade to FLAC:** with Soulseek set up, **Settings → Upgrade to FLAC** lists the MP3, M4A and other lossy files in your library. For each one you pick, a FLAC with the same title, artist and length is downloaded, the old file's tags, cover and lyrics are copied onto it, and it replaces the old file. Navidrome sees it as a new file, so play counts and stars on the old one don't carry over.
 - **SoundCloud fallback:** when YouTube has no match or blocks the server, the song is looked for on SoundCloud (no account needed). Only uploads with the same title, artist and length are taken, so covers, remixes and 30-second previews of paid tracks are skipped. **Settings → Source** can also pick one source only. Turn it off with `SOUNDCLOUD_ENABLED=false`.
 - **Follow artists:** press **Follow** on an artist's page and their new albums and singles are downloaded into Navidrome as they come out (releases from before you followed are left alone; **Download all albums** gets those).
 - **Keep playlists in sync:** **Keep in sync** in a Deezer or Spotify playlist's window downloads it, then every song added to it later. The **Following** tab does the same for ListenBrainz Weekly Jams, Weekly Exploration, Daily Jams, loved songs and playlists, and Last.fm loved songs. Checks run every `SUBSCRIPTION_CHECK_HOURS` (default 6) or with **Check now**.
@@ -210,6 +211,8 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 | POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album or playlist link). Returns the album or playlist with its tracks, `type` and `provider` |
 | GET | `/api/playlist/{id}` | Playlist with tracks; `?provider=` |
 | POST | `/api/download/playlist` | Body: `playlist_id`, `provider`, plus the same options as album downloads |
+| GET | `/api/upgrade/files` | Lossy files in a library. Query: `navidrome_library`, `q`, `offset`, `limit` |
+| POST | `/api/upgrade` | Replace files with FLAC from Soulseek. Body: `paths` (relative to the library), `navidrome_library`. Each file is a job `upgrade:…` in `/api/download/status/{id}` |
 | GET | `/api/subscriptions` | Followed artists and synced lists, with their last check |
 | POST | `/api/subscriptions` | Follow or sync. Body: `kind` (`artist`, `playlist`, `listenbrainz_playlist`, `listenbrainz_series`, `listenbrainz_loved`, `lastfm_loved`), `ref` (artist or playlist id, link, user name, or `user\|Weekly Jams`), `provider`, `navidrome_library`, `format`, `quality`, `source` |
 | POST | `/api/subscriptions/{id}/check` | Check for new music now |
