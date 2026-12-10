@@ -112,3 +112,12 @@ def test_files_in_another_library_are_left_out(lib, tmp_path):
     other.mkdir()
     add(other, "Pixies", "Doolittle", "Hey")
     assert pf.save("t10", "Here only", str(lib), SONGS)["found"] == 0
+
+
+def test_line_breaks_in_names_cannot_add_entries(lib):
+    add(lib, "Pixies", "Doolittle", "Hey")
+    songs = [dict(SONGS[0], artist="Pixies")]
+    saved = pf.save("t11", "Mix\r\n../../../etc/passwd", str(lib), songs)
+    lines = Path(saved["file"]).read_text(encoding="utf-8").splitlines()
+    assert lines[1] == "#PLAYLIST:Mix ../../../etc/passwd"
+    assert [x for x in lines if not x.startswith("#")] == ["../Pixies/Doolittle/Hey.flac"]

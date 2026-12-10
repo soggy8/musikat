@@ -127,10 +127,15 @@ def _best_file(s: Dict[str, Any], root: str) -> Optional[str]:
     return sorted(rows, key=rank)[0]["path"]
 
 
+def _one_line(text: str) -> str:
+    """Names come from other services; a line break would start a new entry."""
+    return " ".join(str(text).split())
+
+
 def render(name: str, file: str, root: str, songs: List[Dict[str, Any]]) -> tuple:
     """(m3u text, songs found)."""
     folder = os.path.dirname(file)
-    lines = ["#EXTM3U", f"#PLAYLIST:{name}"]
+    lines = ["#EXTM3U", f"#PLAYLIST:{_one_line(name)}"]
     seen, found = set(), 0
     for s in songs:
         path = _best_file(s, root)
@@ -140,7 +145,7 @@ def render(name: str, file: str, root: str, songs: List[Dict[str, Any]]) -> tupl
         found += 1
         seconds = round(s["duration_ms"] / 1000) if s.get("duration_ms") else -1
         label = f"{s['artist']} - {s['title']}" if s["artist"] else s["title"]
-        lines.append(f"#EXTINF:{seconds},{label}".replace("\n", " "))
+        lines.append(f"#EXTINF:{seconds},{_one_line(label)}")
         lines.append(os.path.relpath(path, folder).replace(os.sep, "/"))
     return "\n".join(lines) + "\n", found
 
