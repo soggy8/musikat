@@ -404,6 +404,7 @@ def reverse_download(request: ReverseDownloadRequest):
         request.metadata,
         provider,
         navidrome_path,
+        request.skip_if_exists or False,
     )
 
     return {

@@ -319,6 +319,7 @@ def reverse_download_and_process(
     metadata: Optional[Dict],
     metadata_provider: str = "deezer",
     navidrome_library_path: Optional[str] = None,
+    skip_if_exists: bool = False,
 ):
     """Worker: download a specific YouTube video and tag it with a catalog track or manual metadata."""
     try:
@@ -344,6 +345,11 @@ def reverse_download_and_process(
                 return
         else:
             track_info = manual_track_info(metadata or {}, job_id, yt_info)
+
+        if skip_if_exists and physical_track_file_exists(track_info, location, DEFAULT_FORMAT, navidrome_library_path):
+            upsert_job(job_id, status="skipped", message="Track already exists at the target location, skipped",
+                       stage="skipped", progress=100)
+            return
 
         upsert_job(job_id, status="processing", message="Downloading from YouTube...", stage="downloading", progress=40)
         download_path = get_download_path(track_info, job_temp_dir(job_id), DEFAULT_FORMAT)

@@ -52,6 +52,7 @@ class ReverseDownloadRequest(BaseModel):
     metadata: Optional[Dict] = None
     provider: Optional[str] = None  # "deezer" | "spotify"
     navidrome_library: Optional[str] = None
+    skip_if_exists: Optional[bool] = False  # Opt-in: skip (don't re-download/overwrite) if the track already exists at the target location. Default False preserves existing behavior.
 
 
 # Response models
