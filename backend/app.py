@@ -53,14 +53,12 @@ from services.errors import CatalogUnavailable  # noqa: E402
 from services.clients import (  # noqa: E402
     deezer_service,
     metadata_service_for,
-    navidrome_service,
     spotify_service,
     youtube_service,
 )
 from utils.job_store import (  # noqa: E402
     get_batch_aggregate,
     get_job,
-    has_completed_download,
     init_jobs_db,
     prune_finished_jobs,
     reset_stale_inflight_jobs,

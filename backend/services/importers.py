@@ -83,7 +83,7 @@ def parse_csv(text: str) -> List[Dict]:
     text = text.lstrip("﻿")
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
-        raise ImportFailed("The file is empty.")
+        raise ImportFailed("The file is empty.") from None
     try:
         dialect = csv.Sniffer().sniff("\n".join(lines[:20]), delimiters=",;\t|")
     except csv.Error:
@@ -153,7 +153,7 @@ def parse_m3u(text: str) -> List[Dict]:
         pending = None
     songs = _cap(songs)
     if not songs:
-        raise ImportFailed("No songs found in this playlist file.")
+        raise ImportFailed("No songs found in this playlist file.") from None
     return songs
 
 
@@ -190,7 +190,7 @@ def _get_json(url: str, params: Optional[dict] = None, service: str = "ListenBra
     if r.status_code != 200 or (isinstance(data, dict) and data.get("error")):
         message = data.get("message") or data.get("error") if isinstance(data, dict) else None
         if r.status_code == 200 or r.status_code == 400:
-            raise ImportFailed(f"{service}: {message or 'request refused'}")
+            raise ImportFailed(f"{service}: {message or 'request refused'}") from None
         raise CatalogUnavailable(f"{service} answered HTTP {r.status_code}")
     return data
 
@@ -198,11 +198,11 @@ def _get_json(url: str, params: Optional[dict] = None, service: str = "ListenBra
 def listenbrainz_playlist(link: str) -> Dict:
     m = _MBID.search(link or "")
     if not m:
-        raise ImportFailed("Not a ListenBrainz playlist link (https://listenbrainz.org/playlist/…).")
+        raise ImportFailed("Not a ListenBrainz playlist link (https://listenbrainz.org/playlist/…).") from None
     try:
         data = _get_json(f"{LISTENBRAINZ_API}/playlist/{m.group(0)}")["playlist"]
     except NotFound:
-        raise ImportFailed("ListenBrainz has no public playlist with this link.")
+        raise ImportFailed("ListenBrainz has no public playlist with this link.") from None
     songs = [
         _song(t.get("title", ""), t.get("creator", ""), t.get("album", ""), t.get("duration"))
         for t in data.get("track") or []
@@ -213,7 +213,7 @@ def listenbrainz_playlist(link: str) -> Dict:
 def _listenbrainz_user(user: str) -> str:
     user = (user or "").strip().strip("/").split("/")[-1]
     if not re.fullmatch(r"[\w.\-]{1,64}", user):
-        raise ImportFailed("Enter a ListenBrainz user name.")
+        raise ImportFailed("Enter a ListenBrainz user name.") from None
     return user
 
 
@@ -226,7 +226,7 @@ def listenbrainz_loved(user: str) -> Dict:
             data = _get_json(f"{LISTENBRAINZ_API}/feedback/user/{user}/get-feedback",
                              {"score": 1, "count": 100, "offset": offset, "metadata": "true"})
         except NotFound:
-            raise ImportFailed(f"No ListenBrainz user named {user}.")
+            raise ImportFailed(f"No ListenBrainz user named {user}.") from None
         batch = data.get("feedback") or []
         for item in batch:
             md = item.get("track_metadata") or {}
@@ -243,7 +243,7 @@ def listenbrainz_top(user: str, count: int = 100) -> Dict:
         data = _get_json(f"{LISTENBRAINZ_API}/stats/user/{user}/recordings",
                          {"count": max(1, min(count, 1000)), "range": "all_time"})
     except NotFound:
-        raise ImportFailed(f"No ListenBrainz user named {user}, or no statistics yet.")
+        raise ImportFailed(f"No ListenBrainz user named {user}, or no statistics yet.") from None
     recordings = ((data or {}).get("payload") or {}).get("recordings") or []
     songs = [_song(r.get("track_name", ""), r.get("artist_name", ""), r.get("release_name", "")) for r in recordings]
     return {"name": f"{user}'s top songs (ListenBrainz)", "songs": _cap(songs)}
@@ -253,10 +253,10 @@ def listenbrainz_top(user: str, count: int = 100) -> Dict:
 
 def _lastfm_pages(method: str, user: str, key: str, limit: int) -> List[dict]:
     if not config.LASTFM_API_KEY:
-        raise ImportFailed("Last.fm import needs LASTFM_API_KEY on the server (free at last.fm/api).")
+        raise ImportFailed("Last.fm import needs LASTFM_API_KEY on the server (free at last.fm/api).") from None
     user = (user or "").strip().strip("/").split("/")[-1]
     if not re.fullmatch(r"[\w.\-]{1,64}", user):
-        raise ImportFailed("Enter a Last.fm user name.")
+        raise ImportFailed("Enter a Last.fm user name.") from None
     items: List[dict] = []
     page = 1
     while len(items) < limit:
