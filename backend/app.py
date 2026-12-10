@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import os
+import posixpath
 import re
 import secrets
 import sys
@@ -127,7 +128,9 @@ async def catalog_unavailable(request: Request, exc: CatalogUnavailable):
     return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 
-AUTH_EXEMPT_PATHS = {"/api/health"}
+AUTH_EXEMPT_PATHS = {"/api/health", "/manifest.webmanifest"}
+# Browsers fetch the manifest and its icons without the login, so they must be public
+AUTH_EXEMPT_PREFIXES = ("/static/icons/",)
 
 
 def _credentials_ok(header: str) -> bool:
@@ -155,6 +158,7 @@ async def require_login(request: Request, call_next):
         config.AUTH_PASSWORD
         and request.method != "OPTIONS"  # CORS preflight never carries credentials
         and request.url.path not in AUTH_EXEMPT_PATHS
+        and not posixpath.normpath(request.url.path).startswith(AUTH_EXEMPT_PREFIXES)
         and not _credentials_ok(request.headers.get("authorization", ""))
     ):
         return Response(
@@ -178,6 +182,32 @@ async def root(request: Request):
     response = templates.TemplateResponse(request, "index.html")
     response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response
+
+
+# Lets phones and desktop browsers install Musikat as an app. Served next to the
+# page, not under /static, so the relative start_url and scope are the app itself
+# (also behind a reverse-proxy subpath).
+WEB_MANIFEST = {
+    "name": "Musikat",
+    "short_name": "Musikat",
+    "description": "Search songs and add them to your Navidrome library",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#121212",
+    "theme_color": "#121212",
+    "icons": [
+        {"src": "static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+        {"src": "static/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+        {"src": "static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+}
+
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+async def web_manifest():
+    return JSONResponse(WEB_MANIFEST, media_type="application/manifest+json")
 
 
 @app.get("/api/metadata/providers")

@@ -74,6 +74,22 @@ def test_login_required_when_password_set(client: TestClient, monkeypatch) -> No
     assert client.get("/").status_code == 401
 
 
+def test_installable_as_an_app(client: TestClient, monkeypatch) -> None:
+    import config
+
+    monkeypatch.setattr(config, "AUTH_PASSWORD", "s3cret")
+    # Browsers fetch the manifest and icons without the login
+    r = client.get("/manifest.webmanifest")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/manifest+json")
+    manifest = r.json()
+    assert manifest["start_url"] == "./" and manifest["display"] == "standalone"
+    for icon in manifest["icons"]:
+        assert client.get("/" + icon["src"]).status_code == 200
+    assert client.get("/static/styles.css").status_code == 401  # only the icons are public
+    assert client.get("/static/icons/../styles.css").status_code == 401
+
+
 def test_requeue_clears_previous_run():
     from utils.job_store import get_job, upsert_job
 

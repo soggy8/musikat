@@ -23,6 +23,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
 - **"In library" marks:** songs, albums and artists already in your Navidrome library are marked, even when their files are named differently or are in another format. Albums you only partly have offer "Download missing".
 - Web UI with toasts, a download queue that folds into a corner button, and status polling
+- **Install as an app:** on a phone, "Add to Home Screen" (Safari) or "Install app" (Chrome) opens Musikat full screen with its own icon. Works behind a reverse-proxy subpath and with `AUTH_PASSWORD` (the manifest and icons are the only public files).
 - Background **library sync** (optional): scan Navidrome folders and align “already downloaded” state with the catalog
 
 ## Architecture
