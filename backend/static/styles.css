@@ -1270,6 +1270,10 @@ button.album-card {
     animation: toast-in 0.18s ease-out;
 }
 
+.toast-message {
+    white-space: pre-line; /* several songs, one per line */
+}
+
 .toast-success { border-left-color: var(--success-color); }
 .toast-error { border-left-color: var(--error-color); }
 .toast-info { border-left-color: var(--primary-color); }

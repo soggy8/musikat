@@ -9,8 +9,7 @@ const pendingRetryByTrackId = new Map();
 /** Whether a download in the current Source setting starts with YouTube (then the
  * match is checked here first, and an uncertain one opens the source picker). */
 function youtubeComesFirst() {
-    const source = getDownloadSource();
-    return source === 'youtube' || (source === 'auto' && !serverSources.soulseek);
+    return getDownloadSource() === 'youtube';
 }
 
 /**
@@ -90,7 +89,6 @@ async function downloadTrack(track, selectedVideoId = null, pick = null) {
                 quality: quality,
                 provider: provider,
                 max_retries: getDownloadMaxRetries(),
-                source: getDownloadSource(),
                 ...(pick && pick.source === 'soulseek'
                     ? { soulseek_file: { username: pick.username, filename: pick.filename, size: pick.size } } : {}),
                 ...(pick && pick.source === 'soundcloud'
@@ -254,6 +252,9 @@ function pollDownloadStatus(trackId, track) {
                     pendingRetryByTrackId.delete(trackId);
                     // The server flags a match it is unsure about; keep that visible
                     const uncertain = /uncertain match/i.test(status.message || '');
+                    // ...and a song that came from another source than the chosen one
+                    const moved = status.fallback;
+                    if (moved) showToast(fallbackText(moved), 'info', 8000);
                     if (!status.download_url) {
                         // Keep the album's "x/y in library" marks in step
                         if (track.album_id) refreshAlbumLibraryStatus(track.album_id);
@@ -268,7 +269,8 @@ function pollDownloadStatus(trackId, track) {
                         const ok = await fetchLocalTrackFileOnce(trackId, status.download_url, status.file_path);
                         if (ok) {
                             updateStatusItem(trackId, 'completed',
-                                uncertain ? status.message : 'Download started - check your Downloads folder', 100);
+                                uncertain ? status.message : 'Download started - check your Downloads folder'
+                                    + (moved ? ` (from ${SOURCE_LABELS[moved.used]}, not on ${SOURCE_LABELS[moved.wanted]})` : ''), 100);
                         } else {
                             updateStatusItem(trackId, 'error', 'Could not fetch the file from the server');
                             attachRetryButton(trackId, track);
@@ -278,7 +280,7 @@ function pollDownloadStatus(trackId, track) {
                     }
 
                     setTimeout(() => {
-                        if (!uncertain) removeStatusItem(trackId);
+                        if (!uncertain && !moved) removeStatusItem(trackId);
                         activeDownloads.delete(trackId);
                         finishPoll();
                     }, 5000);

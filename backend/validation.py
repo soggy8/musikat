@@ -42,8 +42,9 @@ def resolve_quality(raw: Optional[str]) -> Optional[str]:
     raise HTTPException(status_code=400, detail="Unsupported quality. Use a bitrate from 32 to 320, or 'lossless'.")
 
 
-# Where downloads come from. "auto": Soulseek first when it is set up, then
-# YouTube, then SoundCloud. "youtube" and "soulseek" use only that source.
+# Where downloads come from. "auto": the source saved in Settings (preferences.py);
+# a named source is tried first for that request. Either way, when a song isn't
+# found there, the other sources set up are tried and the job says which was used.
 ALLOWED_SOURCES = ("auto", "soulseek", "youtube", "soundcloud")
 
 

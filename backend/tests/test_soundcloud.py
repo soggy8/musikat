@@ -112,11 +112,12 @@ def test_soundcloud_is_used_when_youtube_fails(pipeline):
     assert Path(job["file_path"]) == library / "M83" / "Hurry Up" / "Midnight City.m4a"
 
 
-def test_youtube_only_does_not_fall_back(pipeline):
+def test_youtube_first_falls_back_to_soundcloud(pipeline):
     library, calls = pipeline
     downloads.download_and_process("sc-b", "navidrome", None, "m4a", None, "deezer", 0, str(library), "youtube")
-    assert get_job("sc-b")["status"] == "error"
-    assert calls == ["youtube"]
+    job = get_job("sc-b")
+    assert job["status"] == "completed" and calls == ["youtube", "soundcloud"]
+    assert job["fallback"]["wanted"] == "youtube" and job["fallback"]["used"] == "soundcloud"
 
 
 def test_soundcloud_only_skips_youtube(pipeline):

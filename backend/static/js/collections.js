@@ -144,7 +144,6 @@ async function startAlbumDownload(collection, options = {}) {
                 quality: quality,
                 provider: provider,
                 max_retries: getDownloadMaxRetries(),
-                source: getDownloadSource(),
                 ...navidromeLibraryField(place),
             })
         });
@@ -291,7 +290,6 @@ async function startArtistDownload(artist) {
                 quality: quality,
                 provider: getMetadataProvider(),
                 max_retries: getDownloadMaxRetries(),
-                source: getDownloadSource(),
                 ...navidromeLibraryField(place),
             })
         });
@@ -420,11 +418,18 @@ function pollAlbumStatus(album) {
                     updateAlbumStatusItem(albumId, 'error', `All ${total} tracks failed`, 100);
                     showToast(`Failed: ${name}`, 'error', 6000);
                 } else {
-                    updateAlbumStatusItem(albumId, 'completed', failed ? `${msg} — done` : 'Completed', 100);
+                    const moved = s.fallbacks || [];
+                    const movedNote = moved.length ? ` • ${moved.length} from another source` : '';
+                    updateAlbumStatusItem(albumId, 'completed', (failed ? `${msg} — done` : 'Completed') + movedNote, 100);
                     showToast(failed ? `${name}: ${completed}/${total} downloaded, ${failed} failed` : `Downloaded: ${name}`,
                         failed ? 'error' : 'success', 6000);
-                    // Leave failures on screen so they can be read
-                    if (!failed) setTimeout(() => removeAlbumStatusItem(albumId), 6000);
+                    if (moved.length) {
+                        // Which songs weren't found on the chosen source, and where they came from
+                        showToast(moved.slice(0, 3).map(fallbackText).join('\n')
+                            + (moved.length > 3 ? `\n…and ${moved.length - 3} more` : ''), 'info', 10000);
+                    }
+                    // Leave failures and fallbacks on screen so they can be read
+                    if (!failed && !moved.length) setTimeout(() => removeAlbumStatusItem(albumId), 6000);
                 }
                 refreshAlbumLibraryStatus(albumId);
                 updateQueueCount();

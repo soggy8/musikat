@@ -250,14 +250,24 @@ def test_falls_back_to_youtube_when_soulseek_has_nothing(slskd, monkeypatch):
     assert Path(job["file_path"]).suffix == ".m4a"
 
 
-def test_soulseek_only_fails_instead_of_using_youtube(slskd, monkeypatch):
+def test_soulseek_first_falls_back_and_says_so(slskd, monkeypatch):
     _, lib, _ = slskd([response("stuck", [file_entry(GOOD)])], {"stuck": "stuck"})
-    monkeypatch.setattr(app_module.youtube_service, "search_and_download",
-                        lambda *a: pytest.fail("YouTube must not be used"))
+    told = []
+    monkeypatch.setattr(downloads.notify, "came_from_elsewhere", lambda *a: told.append(a))
+
+    def youtube(name, artist, path, *a):
+        Path(path).write_bytes(b"audio")
+        return {"success": True, "file_path": path}
+
+    monkeypatch.setattr(app_module.youtube_service, "search_and_download", youtube)
     app_module.download_and_process("s3", "navidrome", None, "m4a", None, "deezer", 0, str(lib), "soulseek")
     job = get_job("s3")
-    assert job["status"] == "error"
-    assert "stuck in the peer's queue" in job["message"]
+    assert job["status"] == "completed"
+    assert "from YouTube; Soulseek: stuck in the peer's queue" in job["message"]
+    assert job["fallback"] == {"song": "Queen - Don't Stop Me Now - 2011 Remaster", "wanted": "soulseek",
+                               "used": "youtube", "reason": "Soulseek: stuck in the peer's queue"}
+    assert told == [("Queen - Don't Stop Me Now - 2011 Remaster", "Soulseek", "YouTube",
+                     "Soulseek: stuck in the peer's queue")]
 
 
 def test_existing_flac_counts_as_already_downloaded(slskd):

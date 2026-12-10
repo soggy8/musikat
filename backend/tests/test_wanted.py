@@ -84,14 +84,15 @@ def test_a_failed_library_download_is_kept_and_cleared_by_a_later_success(tmp_pa
     w = wanted.get("w5", "deezer")
     assert w["name"] == "Band - Song" and "not a bot" in w["last_error"]
     assert w["options"] == {"format": "m4a", "quality": "192", "max_retries": 0,
-                            "navidrome_library": str(tmp_path), "source": "youtube"}
+                            "navidrome_library": str(tmp_path)}
 
-    # Tried again the way the server does it (no video id: the match is looked up afresh)
+    # Tried again the way the server does it: no video id (the match is looked up afresh),
+    # and the source saved in Settings now rather than the one asked for then
     started = []
     monkeypatch.setattr(app_module, "submit_download", lambda fn, *args: started.append(args) or fn(*args))
     ok["now"] = True
     app_module._start_wanted(w)
-    assert started[0][2] is None and started[0][-1] == "youtube"
+    assert started[0][2] is None and started[0][-1] == "auto"
     assert get_job("w5")["status"] == "completed"
     assert wanted.get("w5", "deezer") is None
 

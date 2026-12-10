@@ -50,6 +50,7 @@ from models import (  # noqa: E402
     ReverseLookupRequest,
     SearchRequest,
     TrackResponse,
+    SettingsRequest,
     TracksExistsRequest,
     WantedRetryRequest,
 )
@@ -72,6 +73,7 @@ from utils.job_store import (  # noqa: E402
 import playlist_files  # noqa: E402
 import subscriptions  # noqa: E402
 import wanted  # noqa: E402
+import preferences  # noqa: E402
 import upgrade  # noqa: E402
 from utils import import_store, library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
@@ -109,6 +111,7 @@ import_store.init_import_db()
 subscriptions.init_subscriptions_db()
 playlist_files.init_playlist_files_db()
 wanted.init_wanted_db()
+preferences.init_preferences_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
@@ -518,6 +521,8 @@ def get_download_status(track_id: str):
         "file_path": job.get("file_path"),
         "download_url": job.get("download_url"),
         "error": job.get("error"),
+        # {song, wanted, used, reason} when it came from another source than the chosen one
+        "fallback": job.get("fallback"),
     }
 
 
@@ -804,6 +809,31 @@ def download_import(import_id: str, request: ImportDownloadRequest):
     return {**result, "batch_id": f"import-{import_id}", "playlist_file": made}
 
 
+# ============ SETTINGS SAVED ON THE SERVER ============
+
+def _settings_answer() -> Dict:
+    return {
+        "download_source": preferences.get_download_source(),
+        "sources": [{"id": s, "label": preferences.LABELS[s]} for s in preferences.available_sources()],
+    }
+
+
+@app.get("/api/settings")
+def get_settings():
+    """The download source tried first, for every download including automatic ones."""
+    return _settings_answer()
+
+
+@app.put("/api/settings")
+def put_settings(request: SettingsRequest):
+    if request.download_source is not None:
+        source = resolve_source(request.download_source)  # 400 when it isn't set up here
+        if source == "auto":
+            raise HTTPException(status_code=400, detail="Choose soulseek, youtube or soundcloud.")
+        preferences.set_download_source(source)
+    return _settings_answer()
+
+
 # ============ FAILED DOWNLOADS, TRIED AGAIN LATER ============
 
 def _start_wanted(item: Dict) -> None:
@@ -812,14 +842,10 @@ def _start_wanted(item: Dict) -> None:
         library = resolve_navidrome_library_path_optional(o.get("navidrome_library"))
     except HTTPException:
         library = config.NAVIDROME_MUSIC_PATHS_LIST[0]  # that library is no longer configured
-    try:
-        source = resolve_source(o.get("source"))
-    except HTTPException:
-        source = "auto"  # that source was turned off since
     upsert_job(item["track_id"], status="queued", message="Trying again (it failed before)", progress=0,
                stage="queued", payload={"provider": item["provider"], "record_track_id": item["track_id"]})
     submit_download(download_and_process, item["track_id"], "navidrome", None, o.get("format"), o.get("quality"),
-                    item["provider"], clamp_download_retries(o.get("max_retries")), library, source)
+                    item["provider"], clamp_download_retries(o.get("max_retries")), library, "auto")
 
 
 wanted.start_background(_start_wanted)
@@ -929,7 +955,7 @@ def create_subscription(request: SubscriptionRequest):
         "format": resolve_format(request.format),
         "quality": resolve_quality(request.quality),
         "max_retries": clamp_download_retries(request.max_retries),
-        "source": resolve_source(request.source),
+        # No source: follows use the one saved in Settings at the time of each download
         "playlist_file": bool(request.playlist_file),
     }
     known: List[str] = []
@@ -1061,6 +1087,7 @@ def get_album_download_status(album_id: str):
         "failed_tracks": agg["failed_tracks"],
         "current_track": agg["current_track"],
         "track_ids": track_ids,
+        "fallbacks": agg["fallbacks"],
     }
 
 

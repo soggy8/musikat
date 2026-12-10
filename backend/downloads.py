@@ -21,6 +21,7 @@ from fastapi import HTTPException
 import config
 import notify
 import playlist_files
+import preferences
 import wanted
 from services.errors import CatalogUnavailable
 from services.clients import (
@@ -268,16 +269,18 @@ def _deliver(
     navidrome_library_path: Optional[str],
     note: str = "",
     record: Optional[tuple] = None,
+    fallback: Optional[Dict] = None,
 ) -> None:
     """Last step of every download: copy into the Navidrome library, or keep the
     staged file for the browser to fetch. record = (track_id, provider) to remember
-    as downloaded."""
+    as downloaded; fallback = which source was used instead of the chosen one."""
     if location != "navidrome":
         _job_labels.pop(job_id, None)
         filename = quote(os.path.basename(file_path), safe="")
         upsert_job(job_id, status="completed", message="Track ready for download" + note,
                    file_path=file_path, download_url=f"api/download/file/{quote(job_id, safe='')}?filename={filename}",
-                   stage="completed", progress=100)
+                   stage="completed", progress=100, fallback=fallback)
+        _tell_fallback(fallback)
         return
 
     upsert_job(job_id, status="processing", message="Copying to Navidrome library...", stage="copying", progress=90)
@@ -293,11 +296,18 @@ def _deliver(
         else f"Track added to library, but the Navidrome scan failed: {scan.get('error', '')}"
     )
     upsert_job(job_id, status="completed", message=message + note, file_path=str(target_path),
-               stage="completed", progress=100)
+               stage="completed", progress=100, fallback=fallback)
     _job_labels.pop(job_id, None)
+    _tell_fallback(fallback)
     if record and record[0]:
         record_completed_download(*record)
         wanted.resolved(*record)
+
+
+def _tell_fallback(fallback: Optional[Dict]) -> None:
+    if fallback:
+        notify.came_from_elsewhere(fallback["song"], preferences.LABELS[fallback["wanted"]],
+                                   preferences.LABELS[fallback["used"]], fallback["reason"])
 
 
 def _from_soulseek(track_id: str, track_info: Dict, download_path: str) -> Dict:
@@ -307,6 +317,28 @@ def _from_soulseek(track_id: str, track_info: Dict, download_path: str) -> Dict:
                    progress=30 + max(0, min(pct, 100)) // 2)
 
     return soulseek_service.search_and_download(track_info, os.path.splitext(download_path)[0], progress)
+
+
+def _from_youtube(track_id: str, track_info: Dict, download_path: str, video_id: Optional[str],
+                  output_format: str, audio_quality: str, max_retries) -> Dict:
+    """YouTube step of a job, with up to max_retries more tries."""
+    max_attempts = 1 + clamp_download_retries(max_retries)
+    result: Dict = {"success": False, "error": "Unknown error"}
+    for attempt in range(max_attempts):
+        if attempt > 0:
+            delay_sec = min(8, 2 ** (attempt - 1))
+            upsert_job(track_id, status="processing", stage="downloading", progress=30,
+                       message=f"Download failed, retrying in {delay_sec}s (attempt {attempt + 1}/{max_attempts})...")
+            time.sleep(delay_sec)
+        upsert_job(track_id, status="processing", message="Searching YouTube and downloading...",
+                   stage="downloading", progress=30)
+        result = youtube_service.search_and_download(
+            track_info['name'], track_info['artist'], download_path, track_info,
+            video_id, output_format, audio_quality,
+        )
+        if result.get("success"):
+            break
+    return result
 
 
 def _download_picked(track_id: str, pick: Dict, track_info: Dict, download_path: str, output_format: str,
@@ -372,7 +404,7 @@ def download_and_process(
         if location == "navidrome" and not pick:
             _retry_plans[track_id] = {"provider": metadata_provider, "options": {
                 "format": output_format, "quality": audio_quality, "max_retries": max_retries,
-                "navidrome_library": navidrome_library_path, "source": source}}
+                "navidrome_library": navidrome_library_path}}
         svc = metadata_service_for(metadata_provider)
         if svc is None:
             _fail(track_id, "Spotify is not configured")
@@ -401,69 +433,59 @@ def download_and_process(
                              location, navidrome_library_path, metadata_provider)
             return
 
-        note = ""
-        skipped: List[str] = []  # why earlier sources weren't used, for the job message
-        if soulseek_service and not video_id and source in ("auto", "soulseek"):
-            result = _from_soulseek(track_id, track_info, download_path)
-            if result.get("success"):
-                upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
-                # Replace the uploader's tags, which may belong to another release
-                tagged = metadata_service.apply_metadata(result["file_path"], track_info, replace=True)
-                note = f" (from Soulseek, {result['format'].upper()})" + ("" if tagged else TAGS_FAILED_NOTE)
-                _deliver(track_id, result["file_path"], track_info, location, navidrome_library_path,
-                         note=note, record=(track_id, metadata_provider))
-                return
-            if source == "soulseek":
-                _fail(track_id, f"Soulseek: {result.get('error')}")
-                return
-            print(f"Soulseek failed for {track_id} ({result.get('error')}); trying YouTube")
-            note = f" (from YouTube; Soulseek: {result.get('error')})"
-            skipped.append(f"Soulseek: {result.get('error')}")
-
-        max_attempts = 1 + clamp_download_retries(max_retries) if source != "soundcloud" else 0
-        download_result: Dict = {"error": "SoundCloud only"}
-        for attempt in range(max_attempts):
-            if attempt > 0:
-                delay_sec = min(8, 2 ** (attempt - 1))
-                upsert_job(track_id, status="processing", stage="downloading", progress=30,
-                           message=f"Download failed, retrying in {delay_sec}s (attempt {attempt + 1}/{max_attempts})...")
-                time.sleep(delay_sec)
-            upsert_job(track_id, status="processing", message="Searching YouTube and downloading...",
-                       stage="downloading", progress=30)
-            download_result = youtube_service.search_and_download(
-                track_info['name'], track_info['artist'], download_path, track_info,
-                video_id, output_format, audio_quality,
-            )
-            if download_result.get("success"):
-                break
-        if not download_result.get("success") and soundcloud_service and not video_id and source in ("auto", "soundcloud"):
-            if source == "auto":
-                skipped.append(f"YouTube: {download_result.get('error', 'Unknown error')}")
-            upsert_job(track_id, status="processing", message="Searching SoundCloud and downloading...",
-                       stage="downloading", progress=50)
-            download_result = soundcloud_service.search_and_download(
-                track_info, download_path, output_format, audio_quality,
-                progress=lambda msg: upsert_job(track_id, status="processing", message=msg,
-                                                stage="downloading", progress=55),
-            )
-            if download_result.get("success"):
-                note = f" (from SoundCloud, match: \u201c{download_result.get('match_title')}\u201d" \
-                       + "".join(f"; {s}" for s in skipped) + ")"
+        # The chosen source first (this request's, else the one saved in Settings), then the others.
+        # A YouTube video chosen on the page is downloaded as is.
+        available = [s for s, svc in (("soulseek", soulseek_service), ("youtube", youtube_service),
+                                      ("soundcloud", soundcloud_service)) if svc]
+        order = ["youtube"] if video_id else preferences.source_order(None if source == "auto" else source, available)
+        errors: List[str] = []  # why earlier sources weren't used
+        for step in order:
+            label = preferences.LABELS[step]
+            if step == "soulseek":
+                result = _from_soulseek(track_id, track_info, download_path)
+            elif step == "youtube":
+                result = _from_youtube(track_id, track_info, download_path, video_id, output_format,
+                                       audio_quality, max_retries)
             else:
-                download_result["error"] = "; ".join(skipped + [f"SoundCloud: {download_result.get('error')}"])
-        if not download_result.get("success"):
-            _fail(track_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
+                upsert_job(track_id, status="processing", message="Searching SoundCloud and downloading...",
+                           stage="downloading", progress=50)
+                result = soundcloud_service.search_and_download(
+                    track_info, download_path, output_format, audio_quality,
+                    progress=lambda msg: upsert_job(track_id, status="processing", message=msg,
+                                                    stage="downloading", progress=55),
+                )
+            if not result.get("success"):
+                errors.append(f"{label}: {result.get('error') or 'Unknown error'}")
+                print(f"{label} failed for {track_id} ({result.get('error')})")
+                continue
+
+            upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
+            # Soulseek files: replace the uploader's tags, which may belong to another release
+            tagged = metadata_service.apply_metadata(result["file_path"], track_info,
+                                                     **({"replace": True} if step == "soulseek" else {}))
+            details = [f"from {label}"]
+            if step == "soulseek":
+                details[0] += f", {result['format'].upper()}"
+            elif step == "soundcloud":
+                details[0] += f", match: \u201c{result.get('match_title')}\u201d"
+            if step != order[0] or (step == "youtube" and errors):
+                details += errors  # why the chosen source wasn't used
+            note = f" ({'; '.join(details)})" if step != "youtube" or errors else ""
+            # Shown with the result so a likely wrong match can be checked
+            if step == "youtube" and result.get("low_confidence"):
+                note += f" (uncertain match: \u201c{result.get('match_title')}\u201d)"
+            note += "" if tagged else TAGS_FAILED_NOTE
+            fallback = None
+            if step != order[0]:
+                fallback = {"song": _job_labels.get(track_id) or track_info.get("name") or track_id,
+                            "wanted": order[0], "used": step, "reason": errors[0] if errors else ""}
+            _deliver(track_id, result["file_path"], track_info, location, navidrome_library_path,
+                     note=note, record=(track_id, metadata_provider), fallback=fallback)
             return
 
-        upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
-        tagged = metadata_service.apply_metadata(download_result['file_path'], track_info)
-        # Shown with the result so a likely wrong match can be checked
-        note += (
-            f" (uncertain match: \u201c{download_result.get('match_title')}\u201d)"
-            if download_result.get("low_confidence") else ""
-        ) + ("" if tagged else TAGS_FAILED_NOTE)
-        _deliver(track_id, download_result['file_path'], track_info, location, navidrome_library_path,
-                 note=note, record=(track_id, metadata_provider))
+        if len(errors) == 1:  # one source tried: its error as is
+            errors[0] = errors[0].split(": ", 1)[1]
+        _fail(track_id, f"Download failed: {'; '.join(errors) or 'no download source is set up'}")
     except CatalogUnavailable as e:
         _fail(track_id, str(e))
     except Exception as e:

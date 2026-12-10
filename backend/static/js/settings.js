@@ -37,34 +37,67 @@ function getDownloadMaxRetries() {
     return el && el.checked ? 2 : 0;
 }
 
-// "auto" | "soulseek" | "youtube"; only offered when the server has Soulseek set up
+// The source tried first, saved on the server (api/settings): it applies to every
+// download, followed artists and retries included, until it is changed here.
+let savedDownloadSource = 'youtube';
+
 function getDownloadSource() {
-    const row = document.getElementById('downloadSourceRow');
-    const el = document.getElementById('downloadSource');
-    return row && !row.classList.contains('hidden') && el ? el.value : 'auto';
+    return savedDownloadSource;
+}
+
+/** "Song: not on Soulseek, downloaded from YouTube" for a job's fallback record */
+function fallbackText(f) {
+    return `${f.song}: not on ${SOURCE_LABELS[f.wanted] || f.wanted}, downloaded from ${SOURCE_LABELS[f.used] || f.used}`;
 }
 
 /** Download sources this server has besides YouTube (from api/formats) */
 const serverSources = { soulseek: false, soundcloud: false, formats: [] };
 
-// Source choice, shown when the server has more than YouTube
 function initDownloadSource(soulseek, formats, soundcloud) {
     serverSources.soulseek = !!soulseek;
     serverSources.soundcloud = !!soundcloud;
     serverSources.formats = formats || [];
+    loadDownloadSourceSetting();
+}
+
+async function loadDownloadSourceSetting() {
     const row = document.getElementById('downloadSourceRow');
     const el = document.getElementById('downloadSource');
-    if (!row || !el || !(soulseek || soundcloud)) return;
-    row.classList.remove('hidden');
-    for (const opt of [...el.options]) {
-        if ((opt.value === 'soulseek' && !soulseek) || (opt.value === 'soundcloud' && !soundcloud)) opt.remove();
+    let data;
+    try {
+        const response = await fetch(resolveAppUrl('api/settings'));
+        if (!response.ok) return;
+        data = await response.json();
+    } catch {
+        return;
     }
-    const kinds = (formats || []).map(f => f.toUpperCase()).join('/');
-    const chain = [soulseek ? `Soulseek${kinds ? ` (${kinds})` : ''}` : null, 'YouTube', soundcloud ? 'SoundCloud' : null]
-        .filter(Boolean);
-    el.options[0].textContent = `${chain.join(', then ')} if not found`;
-    selectIfPresent(el, loadSetting(SETTINGS_STORAGE.source), 'auto');
-    el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.source, el.value));
+    savedDownloadSource = data.download_source;
+    const sources = data.sources || [];
+    if (!row || !el || sources.length < 2) return;  // only YouTube here: nothing to choose
+    const kinds = serverSources.formats.map((f) => f.toUpperCase()).join('/');
+    el.innerHTML = sources.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}${
+        s.id === 'soulseek' && kinds ? ` (${escapeHtml(kinds)})` : ''}</option>`).join('');
+    el.value = savedDownloadSource;
+    row.classList.remove('hidden');
+    if (el.dataset.ready) return;
+    el.dataset.ready = '1';
+    el.addEventListener('change', async () => {
+        const previous = savedDownloadSource;
+        try {
+            const response = await fetch(resolveAppUrl('api/settings'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ download_source: el.value }),
+            });
+            const answer = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(errorDetail(answer, 'Could not save the setting'));
+            savedDownloadSource = answer.download_source;
+            showToast(`Downloads now come from ${SOURCE_LABELS[savedDownloadSource]} first`, 'success');
+        } catch (err) {
+            el.value = previous;
+            showToast(err.message, 'error', 6000);
+        }
+    });
 }
 
 // "Make playlists in the library": on unless turned off; shown when the server writes playlist files

@@ -7,8 +7,9 @@ NOTIFY_URLS is a list of addresses, separated by commas or spaces:
 - Slack:     https://hooks.slack.com/services/...
 - any other: json+https://example/hook gets {"title", "message", "event"} as JSON;
              a plain https address gets the text, as ntfy does.
-NOTIFY_ON picks the events: new_music, failed (default both).
-Failed downloads are collected for a minute, so a failed album is one message.
+NOTIFY_ON picks the events: new_music, failed, fallback (default all).
+"fallback": a song wasn't found on the source chosen in Settings and came from another.
+Failed and fallback songs are collected for a minute, so an album is one message.
 """
 
 from __future__ import annotations
@@ -22,14 +23,9 @@ import requests
 
 import config
 
-EVENTS = ("new_music", "failed")
+EVENTS = ("new_music", "failed", "fallback")
 FAILED_BATCH_SEC = 60
 MAX_LISTED = 10
-
-_failed: List[str] = []
-_failed_lock = threading.Lock()
-_flush_timer: Optional[threading.Timer] = None
-
 
 def enabled(event: str) -> bool:
     return bool(config.NOTIFY_URLS) and event in config.NOTIFY_ON
@@ -83,29 +79,54 @@ def new_music(name: str, summary: str) -> None:
     send(f"New music: {name}", summary, "new_music")
 
 
+class _Batch:
+    """Songs collected for BATCH_SEC, then sent as one message."""
+
+    def __init__(self, event: str, one: str, many: str):
+        self.event, self.one, self.many = event, one, many
+        self.items: List[str] = []
+        self.lock = threading.Lock()
+        self.timer: Optional[threading.Timer] = None
+
+    def add(self, line: str) -> None:
+        if not enabled(self.event):
+            return
+        with self.lock:
+            self.items.append(line)
+            if self.timer is None:
+                self.timer = threading.Timer(FAILED_BATCH_SEC, self.flush)
+                self.timer.daemon = True
+                self.timer.start()
+
+    def flush(self) -> None:
+        with self.lock:
+            items, self.items = self.items, []
+            self.timer = None
+        if not items:
+            return
+        title = self.one if len(items) == 1 else self.many.format(n=len(items))
+        message = "\n".join(items[:MAX_LISTED]) + (f"\n…and {len(items) - MAX_LISTED} more"
+                                                   if len(items) > MAX_LISTED else "")
+        send(title, message, self.event)
+
+
+_failed = _Batch("failed", "Download failed", "{n} downloads failed")
+_fallback = _Batch("fallback", "Downloaded from another source", "{n} songs came from another source")
+
+
 def download_failed(label: str, reason: str) -> None:
     """Collect a failed download; they are sent together after FAILED_BATCH_SEC."""
-    global _flush_timer
-    if not enabled("failed"):
-        return
-    with _failed_lock:
-        _failed.append(f"{label}: {reason}" if label else reason)
-        if _flush_timer is None:
-            _flush_timer = threading.Timer(FAILED_BATCH_SEC, flush_failed)
-            _flush_timer.daemon = True
-            _flush_timer.start()
+    _failed.add(f"{label}: {reason}" if label else reason)
 
 
 def flush_failed() -> None:
-    global _flush_timer
-    with _failed_lock:
-        items, _failed[:] = list(_failed), []
-        _flush_timer = None
-    if not items:
-        return
-    if len(items) == 1:
-        title, message = "Download failed", items[0]
-    else:
-        title = f"{len(items)} downloads failed"
-        message = "\n".join(items[:MAX_LISTED]) + (f"\n…and {len(items) - MAX_LISTED} more" if len(items) > MAX_LISTED else "")
-    send(title, message, "failed")
+    _failed.flush()
+
+
+def came_from_elsewhere(song: str, wanted: str, used: str, reason: str) -> None:
+    """A song wasn't found on the chosen source; another one was used."""
+    _fallback.add(f"{song}: from {used}, not {wanted}" + (f" ({reason})" if reason else ""))
+
+
+def flush_fallback() -> None:
+    _fallback.flush()

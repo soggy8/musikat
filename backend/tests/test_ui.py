@@ -39,7 +39,8 @@ ALBUM = {"id": "ui-al1", "name": "Doolittle", "artist": "Pixies", "artists": ["P
 SINGLES = [_track("ui-t4", "Gigantic", album="Surfer Rosa", album_id="ui-al2"),
            _track("ui-t5", "Where Is My Mind", album="Surfer Rosa", album_id="ui-al2"),
            _track("ui-t6", "Cactus", album="Surfer Rosa", album_id="ui-al2"),
-           _track("ui-t7", "Bone Machine", album="Surfer Rosa", album_id="ui-al2")]
+           _track("ui-t7", "Bone Machine", album="Surfer Rosa", album_id="ui-al2"),
+           _track("ui-t8", "Vamos", album="Surfer Rosa", album_id="ui-al2")]
 FAIL_ONCE = {"Bone Machine"}  # its first download fails
 ARTIST = {"id": "1001", "name": "Pixies", "artist_art": None,
           "albums": [{k: ALBUM[k] for k in ("id", "name", "artist", "album_art", "release_date", "total_tracks")}]}
@@ -398,3 +399,36 @@ def test_a_failed_download_is_listed_and_can_be_tried_again(page, server):
         time.sleep(0.1)
     assert any(p.stem == "Bone Machine" for p in folder.glob("*"))
     page.wait_for_selector(item, state="detached", timeout=10000)  # done, so off the list
+
+
+def test_the_download_source_is_saved_and_a_fallback_is_shown(page, server):
+    page.click("#tabSettings")
+    page.wait_for_selector("#downloadSourceRow:not(.hidden)")
+    assert page.eval_on_selector_all("#downloadSource option", "o => o.map(x => x.value)") == \
+        ["soulseek", "youtube", "soundcloud"]
+    assert page.input_value("#downloadSource") == "soulseek"
+    try:
+        page.select_option("#downloadSource", "youtube")
+        page.wait_for_selector(".toast:has-text('Downloads now come from YouTube first')")
+        page.reload()  # saved on the server, not in this browser
+        page.wait_for_function("typeof handleSearch === 'function'")
+        page.click("#tabSettings")
+        page.wait_for_selector("#downloadSourceRow:not(.hidden)")
+        assert page.input_value("#downloadSource") == "youtube"
+        assert page.evaluate("fetch('api/settings').then(r => r.json())")["download_source"] == "youtube"
+        page.select_option("#downloadSource", "soulseek")
+        page.wait_for_selector(".toast:has-text('Downloads now come from Soulseek first')")
+    finally:
+        page.evaluate("""fetch('api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                         body: JSON.stringify({download_source: 'soulseek'})})""")
+
+    # Soulseek has nothing for this one, so it comes from YouTube, and the page says so
+    use_library(page)
+    search(page, "vamos")
+    card = ".track-card[data-track-id='ui-t8']"
+    page.wait_for_selector(card)
+    page.hover(card)
+    page.click(f"{card} [data-download-track]")
+    page.wait_for_selector(".toast:has-text('Pixies - Vamos: not on Soulseek, downloaded from YouTube')",
+                           timeout=15000)
+    assert page.is_visible(".status-item:has-text('from YouTube; Soulseek:')")

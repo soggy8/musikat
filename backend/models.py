@@ -19,6 +19,10 @@ class SearchRequest(BaseModel):
         return v
 
 
+class SettingsRequest(BaseModel):
+    download_source: Optional[str] = Field(None, max_length=20)  # soulseek | youtube | soundcloud
+
+
 class WantedItem(BaseModel):
     track_id: str = Field(..., max_length=100)
     provider: str = Field(..., max_length=20)

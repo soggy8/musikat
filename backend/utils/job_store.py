@@ -64,6 +64,8 @@ def init_jobs_db() -> None:
 
         # If the table existed before album_id was added, migrate in-place.
         _ensure_column(conn, "download_jobs", "album_id", "TEXT")
+        # Set when a song came from another source than the chosen one (JSON)
+        _ensure_column(conn, "download_jobs", "fallback_json", "TEXT")
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_download_jobs_status ON download_jobs(status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_download_jobs_updated ON download_jobs(updated_at_ms)")
@@ -138,6 +140,7 @@ def upsert_job(
     error: Optional[str] = None,
     album_id: Optional[str] = None,
     payload: Optional[Dict[str, Any]] = None,
+    fallback: Optional[Dict[str, Any]] = None,
 ) -> None:
     now = _now_ms()
     # A new run of a job (status "queued") must not inherit the previous run's file,
@@ -148,8 +151,8 @@ def upsert_job(
         conn.execute("""
         INSERT INTO download_jobs (
             job_id, status, stage, progress, message, file_path, download_url, error,
-            album_id, payload_json, created_at_ms, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            album_id, payload_json, fallback_json, created_at_ms, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(job_id) DO UPDATE SET
             status=excluded.status,
             stage=COALESCE(excluded.stage, download_jobs.stage),
@@ -160,11 +163,14 @@ def upsert_job(
             error=COALESCE(excluded.error, {error}),
             album_id=COALESCE(excluded.album_id, {album_id}),
             payload_json=COALESCE(excluded.payload_json, {payload_json}),
+            fallback_json=COALESCE(excluded.fallback_json, {fallback_json}),
             updated_at_ms=excluded.updated_at_ms
-        """.format(**{c: keep.format(c) for c in ("file_path", "download_url", "error", "album_id", "payload_json")}), (
+        """.format(**{c: keep.format(c) for c in ("file_path", "download_url", "error", "album_id", "payload_json",
+                                                    "fallback_json")}), (
             job_id, status, stage, progress, message, file_path, download_url, error,
             album_id,
             json.dumps(payload) if payload is not None else None,
+            json.dumps(fallback) if fallback is not None else None,
             now, now
         ))
 
@@ -211,6 +217,8 @@ def get_job(job_id: str) -> Optional[Dict[str, Any]]:
             d["payload"] = None
     else:
         d["payload"] = None
+    fallback_json = d.pop("fallback_json", None)
+    d["fallback"] = json.loads(fallback_json) if fallback_json else None
 
     return d
 
@@ -218,11 +226,11 @@ def get_batch_aggregate(job_ids: List[str]) -> dict:
     """Progress of an album/playlist download, counted over the tracks queued in that run."""
     if not job_ids:
         return {"status": "completed", "total_tracks": 0, "completed_tracks": 0,
-                "failed_tracks": 0, "current_track": None}
+                "failed_tracks": 0, "current_track": None, "fallbacks": []}
     conn = _db()
     placeholders = ",".join("?" * len(job_ids))
     rows = conn.execute(
-        f"SELECT job_id, status FROM download_jobs WHERE job_id IN ({placeholders}) "
+        f"SELECT job_id, status, fallback_json FROM download_jobs WHERE job_id IN ({placeholders}) "
         "ORDER BY updated_at_ms DESC",
         job_ids,
     ).fetchall()
@@ -237,6 +245,9 @@ def get_batch_aggregate(job_ids: List[str]) -> dict:
         "completed_tracks": completed,
         "failed_tracks": failed,
         "current_track": current,
+        # Songs that came from another source than the chosen one
+        "fallbacks": [json.loads(r["fallback_json"]) for r in rows
+                      if r["status"] == "completed" and r["fallback_json"]],
     }
 
 

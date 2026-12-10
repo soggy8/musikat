@@ -117,6 +117,10 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Source tried first until it is changed in Settings: soulseek, youtube or soundcloud
+# (default: Soulseek when it is set up, else YouTube). Others are tried when a song isn't found.
+DOWNLOAD_SOURCE = os.getenv("DOWNLOAD_SOURCE", "").strip().lower()
+
 # Failed downloads into the library are tried again after this many hours, then
 # 4x and 16x that, up to RETRY_FAILED_TIMES tries (0 = never)
 RETRY_FAILED_TIMES = max(0, int(_number("RETRY_FAILED_TIMES", "3")))
@@ -128,8 +132,8 @@ NOTIFY_URLS = [
     if re.match(r"^(json\+)?https?://\S+$", u)
 ]
 NOTIFY_ON = {
-    e for e in (x.strip().lower() for x in os.getenv("NOTIFY_ON", "new_music,failed").split(","))
-    if e in ("new_music", "failed")
+    e for e in (x.strip().lower() for x in os.getenv("NOTIFY_ON", "new_music,failed,fallback").split(","))
+    if e in ("new_music", "failed", "fallback")
 }
 
 # Playlists written into the library as .m3u files, which Navidrome imports:

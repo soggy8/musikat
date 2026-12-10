@@ -8,7 +8,6 @@ const SETTINGS_STORAGE = {
     format: 'musikat_audio_format',
     quality: 'musikat_audio_quality',
     retry: 'musikat_auto_retry',
-    source: 'musikat_download_source',
     playlists: 'musikat_make_playlists',
 };
 

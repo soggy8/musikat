@@ -144,7 +144,7 @@ def _queue(sub: Dict, batch_id: str, title: str, artist: str, tracks: List[Dict]
     return plan_track_batch(
         batch_id, title, artist, tracks, sub["provider"], "navidrome", o["format"], o.get("quality"),
         int(o.get("max_retries") or 0), navidrome_path, kind=kind, album_artist=album_artist,
-        source=o.get("source") or "auto",
+        source="auto",  # the source saved in Settings at the time of the download
     )
 
 
