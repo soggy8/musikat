@@ -193,6 +193,33 @@ sudo apt install certbot python3-certbot-nginx
 sudo certbot --nginx -d your-domain.com
 ```
 
+### Caddy: avoid 404 on `/api/*`
+
+If the browser shows **HTTP 404** with JSON `{"detail":"Not Found"}` for `GET /api/navidrome/libraries` (Network tab), the FastAPI app is **not** receiving the path `/api/navidrome/libraries`. Common cause: the reverse proxy **strips** the `/api` prefix, so uvicorn only sees `/navidrome/libraries`, which has **no** matching route.
+
+**Fix:** Proxy the **full** path to uvicorn — do **not** use `uri strip_prefix /api`, `handle_path /api`, or `rewrite` that removes `/api`, unless you also change the FastAPI routes.
+
+Example **Caddyfile** (Musikat is the only site on this host; uvicorn listens on 8000):
+
+```caddy
+your-domain.com {
+    encode gzip
+    reverse_proxy localhost:8000 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+}
+```
+
+**Check from the server or your PC:**
+
+```bash
+curl -sS https://your-domain.com/api/health
+curl -sS https://your-domain.com/api/navidrome/libraries
+```
+
+Both should return **200** and JSON. If `/api/health` works but you still see 404 in the browser, hard-refresh; if both fail, fix the proxy. If both work in `curl` but the browser fails, check **CORS** and that you opened the same host (no mixed `www` vs non-`www`).
+
 ### 8. Update Frontend Download Location Label
 
 After confirming everything works, you can update the frontend label from "Navidrome Server (Test)" to "Navidrome Server":
