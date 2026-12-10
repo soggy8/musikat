@@ -19,6 +19,20 @@ class SearchRequest(BaseModel):
         return v
 
 
+class SoulseekPick(BaseModel):
+    """A file from GET /api/sources/soulseek/{track_id}."""
+    username: str = Field(..., min_length=1, max_length=100)
+    filename: str = Field(..., min_length=1, max_length=1000)
+    size: int = Field(..., gt=0, le=4_000_000_000)
+
+
+class SoundCloudPick(BaseModel):
+    """A track from GET /api/sources/soundcloud/{track_id}."""
+    url: str = Field(..., max_length=500)
+    title: Optional[str] = Field(None, max_length=300)
+    uploader: Optional[str] = Field(None, max_length=200)
+
+
 class DownloadRequest(BaseModel):
     track_id: str
     location: Optional[str] = "local"  # 'local' or 'navidrome'
@@ -28,7 +42,10 @@ class DownloadRequest(BaseModel):
     provider: Optional[str] = None  # "deezer" | "spotify"
     max_retries: Optional[int] = 0  # Extra attempts if YouTube download fails (0–5)
     navidrome_library: Optional[str] = None  # Absolute path; must match server config (see GET /api/navidrome/libraries)
-    source: Optional[str] = None  # "auto" (default) | "soulseek" | "youtube"
+    source: Optional[str] = None  # "auto" (default) | "soulseek" | "youtube" | "soundcloud"
+    # A file chosen in the source picker; only that one is downloaded
+    soulseek_file: Optional[SoulseekPick] = None
+    soundcloud_track: Optional[SoundCloudPick] = None
 
 
 class AlbumDownloadRequest(BaseModel):

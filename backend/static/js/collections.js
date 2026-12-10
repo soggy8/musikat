@@ -62,6 +62,7 @@ function renderCollectionModal(data) {
                 <span class="track-duration">${formatDuration(track.duration_ms)}</span>
             </div>
             <div class="album-track-actions">
+                ${pickSourceButtonHtml(track)}
                 <button type="button" class="icon-dl" data-download-track="${escapeHtml(String(track.id))}"
                     aria-label="Download ${escapeHtml(track.name)}" title="Download">${ICON_DL}</button>
             </div>

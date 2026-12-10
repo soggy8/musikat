@@ -451,8 +451,10 @@ header h1 {
 }
 
 .album-track-actions {
-    width: 36px;
+    min-width: 36px;
     display: flex;
+    gap: 8px;
+    align-items: center;
     justify-content: flex-end;
 }
 
@@ -466,20 +468,67 @@ header h1 {
     height: 16px;
 }
 
+/* "Choose source": a quieter round button beside Download */
+.icon-src {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border-color);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.icon-src svg {
+    width: 18px;
+    height: 18px;
+}
+
+.icon-src:hover,
+.icon-src:focus-visible {
+    color: var(--text-primary);
+    border-color: var(--primary-color);
+}
+
+.icon-src:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.album-track .icon-src {
+    width: 28px;
+    height: 28px;
+}
+
+.album-track .icon-src svg {
+    width: 15px;
+    height: 15px;
+}
+
 @media (hover: hover) and (pointer: fine) {
     .track-card:not(.is-owned) .icon-dl,
+    .track-card:not(.is-owned) .icon-src,
     .album-card:not(.is-owned) .album-dl,
-    .album-track:not(.is-owned) .icon-dl {
+    .album-track:not(.is-owned) .icon-dl,
+    .album-track:not(.is-owned) .icon-src {
         opacity: 0;
         pointer-events: none;
     }
 
     .track-card:hover:not(.is-owned) .icon-dl,
     .track-card:focus-within:not(.is-owned) .icon-dl,
+    .track-card:hover:not(.is-owned) .icon-src,
+    .track-card:focus-within:not(.is-owned) .icon-src,
     .album-card:hover:not(.is-owned) .album-dl,
     .album-card:focus-within:not(.is-owned) .album-dl,
     .album-track:hover:not(.is-owned) .icon-dl,
-    .album-track:focus-within:not(.is-owned) .icon-dl {
+    .album-track:focus-within:not(.is-owned) .icon-dl,
+    .album-track:hover:not(.is-owned) .icon-src,
+    .album-track:focus-within:not(.is-owned) .icon-src {
         opacity: 1;
         pointer-events: auto;
     }
@@ -1773,4 +1822,107 @@ button.album-card {
 
 #upgradeMoreBtn {
     margin-top: -4px;
+}
+
+/* Source picker */
+#sourceModal {
+    z-index: 1100; /* above an open album */
+}
+
+.source-modal {
+    max-width: 720px;
+    width: 100%;
+}
+
+.source-tabs {
+    display: flex;
+    gap: 6px;
+    margin: 14px 0 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.source-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    padding: 8px 12px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: -1px;
+    white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+    .source-tab {
+        padding: 8px 6px;
+        font-size: 0.9rem;
+    }
+}
+
+.source-tab:hover {
+    color: var(--text-primary);
+}
+
+.source-tab.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--primary-color);
+}
+
+.source-status {
+    color: var(--text-secondary);
+    padding: 18px 4px;
+    line-height: 1.5;
+}
+
+.source-error {
+    color: var(--error-color, #e57373);
+}
+
+.spinner-inline {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 8px;
+    vertical-align: -2px;
+    border: 2px solid var(--border-color);
+    border-top-color: var(--primary-color);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+.source-modal .candidate-meta {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+
+.source-modal .candidate-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.source-modal .candidate-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.source-format {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.source-off {
+    color: var(--warning-color, #e0a43a);
+}
+
+@media (max-width: 600px) {
+    .source-modal .candidate-card {
+        flex-wrap: wrap;
+    }
+
+    .source-modal .candidate-select {
+        width: 100%;
+    }
 }

@@ -156,3 +156,31 @@ def expand_short_link(url: str) -> str:
     except Exception as e:
         print(f"Could not expand short link {url}: {e}")
         return url
+
+
+SOUNDCLOUD_URL_RE = re.compile(r"^https://(api\.|www\.|m\.)?soundcloud\.com/[^\s<>\"']{1,400}$")
+PICKABLE_SOULSEEK_FORMATS = ("flac", "mp3", "m4a", "ogg", "opus")
+
+
+def resolve_pick(soulseek_file, soundcloud_track, video_id: Optional[str]) -> Optional[dict]:
+    """A file chosen in the source picker, checked; None when nothing was picked."""
+    picked = [x for x in (soulseek_file, soundcloud_track, video_id) if x]
+    if len(picked) > 1:
+        raise HTTPException(status_code=400, detail="Pick one file: a Soulseek file, a SoundCloud track or a YouTube video.")
+    if soulseek_file:
+        if not config.SOULSEEK_ENABLED:
+            raise HTTPException(status_code=400, detail="Soulseek is not set up on this server (see SLSKD_URL).")
+        name = soulseek_file.filename.replace("\\", "/").rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in PICKABLE_SOULSEEK_FORMATS or "\0" in soulseek_file.filename:
+            raise HTTPException(status_code=400, detail="That Soulseek file is not an audio file Musikat can use.")
+        return {"source": "soulseek", "username": soulseek_file.username, "filename": soulseek_file.filename,
+                "size": soulseek_file.size, "extension": ext}
+    if soundcloud_track:
+        if not config.SOUNDCLOUD_ENABLED:
+            raise HTTPException(status_code=400, detail="SoundCloud is turned off on this server (SOUNDCLOUD_ENABLED).")
+        if not SOUNDCLOUD_URL_RE.match(soundcloud_track.url):
+            raise HTTPException(status_code=400, detail="Not a SoundCloud track link.")
+        return {"source": "soundcloud", "url": soundcloud_track.url, "title": soundcloud_track.title or "",
+                "uploader": soundcloud_track.uploader or ""}
+    return None

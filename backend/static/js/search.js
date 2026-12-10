@@ -390,6 +390,7 @@ function createTrackCard(track) {
                 <div class="track-album">${escapeHtml(track.album)} • ${duration}</div>
             </div>
             <div class="track-actions">
+                ${pickSourceButtonHtml(track)}
                 <button type="button" class="icon-dl" data-download-track="${id}" ${isDownloading ? 'disabled aria-busy="true"' : ''}
                     aria-label="Download ${escapeHtml(track.name)}" title="Download">${ICON_DL}</button>
             </div>

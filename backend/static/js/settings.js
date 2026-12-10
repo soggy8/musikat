@@ -44,8 +44,14 @@ function getDownloadSource() {
     return row && !row.classList.contains('hidden') && el ? el.value : 'auto';
 }
 
+/** Download sources this server has besides YouTube (from api/formats) */
+const serverSources = { soulseek: false, soundcloud: false, formats: [] };
+
 // Source choice, shown when the server has more than YouTube
 function initDownloadSource(soulseek, formats, soundcloud) {
+    serverSources.soulseek = !!soulseek;
+    serverSources.soundcloud = !!soundcloud;
+    serverSources.formats = formats || [];
     const row = document.getElementById('downloadSourceRow');
     const el = document.getElementById('downloadSource');
     if (!row || !el || !(soulseek || soundcloud)) return;

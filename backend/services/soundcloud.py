@@ -101,9 +101,36 @@ class SoundCloudService:
                 yt_duration_seconds=int(duration) if duration else None,
             )
             if score >= MIN_SCORE:
-                out.append({"url": url, "title": title, "uploader": uploader, "score": round(score, 3)})
+                out.append({"url": url, "title": title, "uploader": uploader, "score": round(score, 3),
+                            "duration": int(duration) if duration else None,
+                            "page_url": e.get("webpage_url") or url})
         out.sort(key=lambda c: c["score"], reverse=True)
         return out
+
+    def find(self, track_info: Dict) -> List[Dict]:
+        """Matching SoundCloud tracks, best first."""
+        artist = (track_artists(track_info) or [primary_album_artist(track_info)])[0]
+        query = " ".join(_words(artist) + _words(clean_title(track_info.get("name", ""))))
+        return self.candidates(track_info, self._search(query))
+
+    def download_one(self, c: Dict, track_info: Dict, output_path: str, output_format: str,
+                     audio_quality: Optional[str] = None) -> Dict:
+        """Download one track (c: url, title, uploader) and check it is the whole song."""
+        result = self.yt.download_url(c["url"], output_path, output_format, audio_quality)
+        if not result.get("success"):
+            return {"success": False, "error": result.get("error") or "download failed"}
+        path = result["file_path"]
+        _defragment_m4a(path)
+        length = _audio_length(path)
+        expected = (track_info.get("duration_ms") or 0) / 1000
+        # Paid ("Go+") tracks download as a 30-second preview
+        if expected and (length is None or abs(length - expected) > DURATION_TOLERANCE_SEC):
+            os.remove(path)
+            return {"success": False,
+                    "error": "only a short preview is free on SoundCloud" if length and length < expected / 2
+                    else "the SoundCloud file has the wrong length"}
+        title = f"{c.get('title') or c['url']}" + (f" ({c['uploader']})" if c.get("uploader") else "")
+        return {"success": True, "file_path": path, "match_title": title, "url": c["url"]}
 
     def search_and_download(
         self,
@@ -113,33 +140,19 @@ class SoundCloudService:
         audio_quality: Optional[str] = None,
         progress: Optional[Callable[[str], None]] = None,
     ) -> Dict:
-        artist = (track_artists(track_info) or [primary_album_artist(track_info)])[0]
-        query = " ".join(_words(artist) + _words(clean_title(track_info.get("name", ""))))
         try:
-            found = self.candidates(track_info, self._search(query))
+            found = self.find(track_info)
         except Exception as e:
             return {"success": False, "error": f"SoundCloud search failed: {e}"}
         if not found:
             return {"success": False, "error": "no matching track on SoundCloud"}
 
-        expected = (track_info.get("duration_ms") or 0) / 1000
         error = "no matching track on SoundCloud"
         for c in found[:MAX_TRIES]:
             if progress:
                 progress(f"Downloading from SoundCloud: {c['title']}")
-            result = self.yt.download_url(c["url"], output_path, output_format, audio_quality)
-            if not result.get("success"):
-                error = result.get("error") or error
-                continue
-            path = result["file_path"]
-            _defragment_m4a(path)
-            length = _audio_length(path)
-            # Paid ("Go+") tracks download as a 30-second preview
-            if expected and (length is None or abs(length - expected) > DURATION_TOLERANCE_SEC):
-                os.remove(path)
-                error = "only a short preview is free on SoundCloud" if length and length < expected / 2 \
-                    else "the SoundCloud file has the wrong length"
-                continue
-            return {"success": True, "file_path": path, "match_title": f"{c['title']} ({c['uploader']})",
-                    "url": c["url"]}
+            result = self.download_one(c, track_info, output_path, output_format, audio_quality)
+            if result.get("success"):
+                return result
+            error = result.get("error") or error
         return {"success": False, "error": error}

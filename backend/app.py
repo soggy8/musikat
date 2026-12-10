@@ -51,7 +51,7 @@ from models import (  # noqa: E402
     TrackResponse,
     TracksExistsRequest,
 )
-from services import importers  # noqa: E402
+from services import clients, importers  # noqa: E402
 from services.errors import CatalogUnavailable  # noqa: E402
 from services.clients import (  # noqa: E402
     deezer_service,
@@ -82,6 +82,7 @@ from validation import (  # noqa: E402
     resolve_format,
     resolve_metadata_provider,
     resolve_navidrome_library_path_optional,
+    resolve_pick,
     resolve_quality,
     resolve_source,
 )
@@ -383,6 +384,7 @@ def download_track(request: DownloadRequest):
     source = resolve_source(request.source)
     if request.video_id and not VIDEO_ID_RE.match(request.video_id):
         raise HTTPException(status_code=400, detail="Invalid YouTube video id")
+    pick = resolve_pick(request.soulseek_file, request.soundcloud_track, request.video_id)
     navidrome_path: Optional[str] = None
     if request.location == "navidrome":
         navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
@@ -417,6 +419,7 @@ def download_track(request: DownloadRequest):
         clamp_download_retries(request.max_retries),
         navidrome_path,
         source,
+        pick,
     )
 
     return {
@@ -769,8 +772,6 @@ def download_import(import_id: str, request: ImportDownloadRequest):
 # ============ UPGRADE TO FLAC ============
 
 def _require_soulseek():
-    from services import clients
-
     if not clients.soulseek_service:
         raise HTTPException(status_code=400, detail="Upgrading to FLAC needs Soulseek (see SLSKD_URL in the README).")
     return clients.soulseek_service
@@ -978,6 +979,40 @@ def get_album_download_status(album_id: str):
         "failed_tracks": agg["failed_tracks"],
         "current_track": agg["current_track"],
         "track_ids": track_ids,
+    }
+
+
+SOURCE_PICKER_LIMIT = 12
+
+
+@app.get("/api/sources/{source}/{track_id}")
+def source_candidates(source: str, track_id: str, provider: Optional[str] = Query(None)):
+    """Files for a track on one download source, best first, for the source picker.
+    Soulseek takes about SOULSEEK_SEARCH_TIMEOUT_SEC; the others a few seconds."""
+    if source not in ("soulseek", "youtube", "soundcloud"):
+        raise HTTPException(status_code=404, detail="Unknown source")
+    resolve_source(source)  # 400 when that source isn't set up here
+    svc = get_metadata_service(resolve_metadata_provider(provider))
+    track_info = svc.get_track_details(track_id)
+    if not track_info:
+        raise HTTPException(status_code=404, detail="Track not found")
+    try:
+        if source == "soulseek":
+            found = clients.soulseek_service.find(track_info)
+        elif source == "soundcloud":
+            found = clients.soundcloud_service.find(track_info)
+        else:
+            found = youtube_service.search_candidates(
+                track_info["name"], track_info["artist"], track_info, num_results=8,
+            ).get("candidates") or []
+    except Exception as e:
+        print(f"Source picker: {source} search failed: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"Could not search {source.title()}: {e}") from e
+    return {
+        "source": source,
+        "track": {"id": track_id, "name": track_info.get("name"), "artist": track_info.get("artist"),
+                  "duration_ms": track_info.get("duration_ms")},
+        "candidates": found[:SOURCE_PICKER_LIMIT],
     }
 
 

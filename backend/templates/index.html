@@ -310,22 +310,18 @@
         </div>
     </div>
 
-    <!-- Candidate Selection Modal -->
-    <div id="candidateModal" class="modal hidden">
-        <div class="modal-content">
+    <!-- Source picker: every file found for a song, per download source -->
+    <div id="sourceModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sourceModalTitle">
+        <div class="modal-content source-modal">
             <div class="modal-header">
-                <h2>⚠️ Multiple Matches Found</h2>
-                <button class="modal-close" id="modalClose" aria-label="Close">&times;</button>
+                <h2 id="sourceModalTitle">Choose a file</h2>
+                <button type="button" class="modal-close" id="sourceModalClose" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
-                <p class="modal-description">
-                    We couldn't confidently match this song. Please select the correct version:
-                </p>
-                <div id="trackInfoDisplay" class="track-info-display"></div>
-                <div id="candidatesList" class="candidates-list"></div>
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-secondary" id="cancelSelection">Cancel</button>
+                <p class="modal-description" id="sourceModalNote"></p>
+                <div id="sourceModalTrack" class="track-info-display"></div>
+                <div class="source-tabs" role="tablist" id="sourceTabs" aria-label="Download source"></div>
+                <div id="sourceResults" class="candidates-list" role="tabpanel"></div>
             </div>
         </div>
     </div>
@@ -336,6 +332,7 @@
     <script src="{{ url_for('static', path='js/search.js') }}"></script>
     <script src="{{ url_for('static', path='js/reverse.js') }}"></script>
     <script src="{{ url_for('static', path='js/downloads.js') }}"></script>
+    <script src="{{ url_for('static', path='js/sources.js') }}"></script>
     <script src="{{ url_for('static', path='js/collections.js') }}"></script>
     <script src="{{ url_for('static', path='js/import.js') }}"></script>
     <script src="{{ url_for('static', path='js/following.js') }}"></script>

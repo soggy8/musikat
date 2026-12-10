@@ -59,6 +59,12 @@ document.getElementById('searchTypeToggle')?.addEventListener('click', (e) => {
 
 // Result lists (cards are re-rendered, so listen on the lists)
 tracksList.addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-pick-source]');
+    if (pick) {
+        const track = lastSearchTracks.find((t) => String(t.id) === pick.getAttribute('data-pick-source'));
+        if (track && !pick.disabled) openSourcePicker(track);
+        return;
+    }
     const btn = e.target.closest('[data-download-track]');
     if (!btn || btn.disabled) return;
     const id = btn.getAttribute('data-download-track');
@@ -99,14 +105,15 @@ for (const list of [albumsList, artistsList]) {
 }
 
 document.getElementById('albumTracksList')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-download-track]');
+    const btn = e.target.closest('[data-download-track], [data-pick-source]');
     if (!btn || btn.disabled || !currentAlbum) return;
-    const id = btn.getAttribute('data-download-track');
+    const id = btn.getAttribute('data-download-track') || btn.getAttribute('data-pick-source');
     const track = (currentAlbum.tracks || []).find((t) => String(t.id) === id);
     if (!track) return;
     track.provider = currentAlbum.provider;
     if (currentAlbum.type === 'album' && !track.album_id) track.album_id = currentAlbum.id;
-    downloadTrack(track);
+    if (btn.hasAttribute('data-pick-source')) openSourcePicker(track);
+    else downloadTrack(track);
 });
 
 // Download queue: fold into a round button, clear finished items
@@ -118,20 +125,16 @@ document.getElementById('queueClearDone')?.addEventListener('click', clearFinish
 
 document.getElementById('rescanLibraryBtn')?.addEventListener('click', rescanLibrary);
 
-// Modal event listeners
-document.getElementById('modalClose')?.addEventListener('click', hideCandidateModal);
-
-document.getElementById('cancelSelection')?.addEventListener('click', hideCandidateModal);
-
-document.getElementById('candidateModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'candidateModal') hideCandidateModal();
-});
+initSourcePicker();
 
 // Album modal event listeners
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!document.getElementById('sourceModal').classList.contains('hidden')) {
+        hideSourcePicker();
+        return;  // an album open underneath stays open
+    }
     if (!document.getElementById('albumModal').classList.contains('hidden')) hideAlbumModal();
-    if (!document.getElementById('candidateModal').classList.contains('hidden')) hideCandidateModal();
 });
 
 document.getElementById('albumModalClose')?.addEventListener('click', hideAlbumModal);

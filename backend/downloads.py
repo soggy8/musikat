@@ -284,6 +284,44 @@ def _from_soulseek(track_id: str, track_info: Dict, download_path: str) -> Dict:
     return soulseek_service.search_and_download(track_info, os.path.splitext(download_path)[0], progress)
 
 
+def _download_picked(track_id: str, pick: Dict, track_info: Dict, download_path: str, output_format: str,
+                     audio_quality: str, location: str, navidrome_library_path: Optional[str],
+                     metadata_provider: str) -> None:
+    """The file the user chose in the source picker; no fallback to other sources."""
+    if pick.get("source") == "soulseek":
+        if not soulseek_service:
+            _fail(track_id, "Soulseek is not set up on this server")
+            return
+        upsert_job(track_id, status="processing", message=f"Asking {pick['username']} on Soulseek...",
+                   stage="downloading", progress=30)
+        result = soulseek_service.download_one(
+            pick, os.path.splitext(download_path)[0],
+            lambda pct, msg: upsert_job(track_id, status="processing", message=msg, stage="downloading",
+                                        progress=30 + max(0, min(pct, 100)) // 2),
+        )
+        if not result.get("success"):
+            _fail(track_id, f"Soulseek: {result.get('error')}")
+            return
+        upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
+        tagged = metadata_service.apply_metadata(result["file_path"], track_info, replace=True)
+        note = f" (from Soulseek, {result['format'].upper()}, {pick['username']})" + ("" if tagged else TAGS_FAILED_NOTE)
+    else:
+        if not soundcloud_service:
+            _fail(track_id, "SoundCloud is turned off on this server")
+            return
+        upsert_job(track_id, status="processing", message="Downloading from SoundCloud...",
+                   stage="downloading", progress=40)
+        result = soundcloud_service.download_one(pick, track_info, download_path, output_format, audio_quality)
+        if not result.get("success"):
+            _fail(track_id, f"SoundCloud: {result.get('error')}")
+            return
+        upsert_job(track_id, status="processing", message="Applying metadata...", stage="tagging", progress=85)
+        tagged = metadata_service.apply_metadata(result["file_path"], track_info)
+        note = f" (from SoundCloud: \u201c{result.get('match_title')}\u201d)" + ("" if tagged else TAGS_FAILED_NOTE)
+    _deliver(track_id, result["file_path"], track_info, location, navidrome_library_path,
+             note=note, record=(track_id, metadata_provider))
+
+
 def download_and_process(
     track_id: str,
     location: str = "local",
@@ -294,11 +332,14 @@ def download_and_process(
     max_retries: int = 0,
     navidrome_library_path: Optional[str] = None,
     source: str = "auto",
+    pick: Optional[Dict] = None,
 ):
     """Worker: look up a catalog track, download it from Soulseek or YouTube, tag it, deliver it.
 
     navidrome_library_path: resolved absolute root when location is navidrome (must be allowlisted).
     source: "auto" tries Soulseek first when it is set up; a chosen YouTube video always uses YouTube.
+    pick: a file chosen in the source picker ({"source": "soulseek", username, filename, size}
+    or {"source": "soundcloud", url, title, uploader}); only that file is tried.
     """
     output_format = output_format or DEFAULT_FORMAT
     audio_quality = audio_quality or config.AUDIO_QUALITY
@@ -324,6 +365,10 @@ def download_and_process(
 
         download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)
         print(f"Downloading track {track_id} ({location}): {download_path}")
+        if pick:
+            _download_picked(track_id, pick, track_info, download_path, output_format, audio_quality,
+                             location, navidrome_library_path, metadata_provider)
+            return
 
         note = ""
         skipped: List[str] = []  # why earlier sources weren't used, for the job message

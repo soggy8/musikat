@@ -116,14 +116,19 @@ def rank_candidates(responses: List[Dict], track_info: Dict, formats: List[str])
         for f in r.get("files") or []:
             s = score_file(r, f, track_info, formats)
             if s is not None:
-                scored.append((s, r.get("username"), f))
+                scored.append((s, r.get("username"), f, r))
     scored.sort(key=lambda x: x[0], reverse=True)
     best, seen = [], set()
-    for s, user, f in scored:
+    for s, user, f, r in scored:
         if user and user not in seen:
             seen.add(user)
             best.append({"username": user, "filename": f["filename"], "size": f["size"],
-                         "extension": _ext(f), "score": s})
+                         "extension": _ext(f), "score": s,
+                         # Shown in the source picker
+                         "length": f.get("length"), "bit_rate": f.get("bitRate"),
+                         "bit_depth": f.get("bitDepth"), "sample_rate": f.get("sampleRate"),
+                         "free_slot": bool(r.get("hasFreeUploadSlot")), "queue": r.get("queueLength") or 0,
+                         "speed": r.get("uploadSpeed") or 0})
     return best
 
 
@@ -305,6 +310,20 @@ class SoulseekService:
         return self._take_file(src, dest_base)
 
     # --- the whole step ---------------------------------------------------
+    def find(self, track_info: Dict, formats: Optional[List[str]] = None) -> List[Dict]:
+        """Matching files on Soulseek, best first (raises SoulseekError)."""
+        return rank_candidates(self.search(search_text(track_info)), track_info,
+                               formats or config.SOULSEEK_FORMATS)
+
+    def download_one(self, cand: Dict, dest_base: str,
+                     progress: Callable[[int, str], None] = lambda p, m: None) -> Dict:
+        """Download one file the user picked."""
+        try:
+            path = self.download(cand, dest_base, progress)
+        except SoulseekError as e:
+            return {"success": False, "error": str(e)}
+        return {"success": True, "file_path": path, "format": _ext(cand), "username": cand["username"]}
+
     def search_and_download(self, track_info: Dict, dest_base: str,
                             progress: Callable[[int, str], None] = lambda p, m: None,
                             formats: Optional[List[str]] = None) -> Dict:
@@ -312,8 +331,7 @@ class SoulseekService:
         formats: file types to take, best first (default SOULSEEK_FORMATS)."""
         try:
             progress(0, "Searching Soulseek...")
-            candidates = rank_candidates(self.search(search_text(track_info)), track_info,
-                                         formats or config.SOULSEEK_FORMATS)
+            candidates = self.find(track_info, formats)
         except SoulseekError as e:
             return {"success": False, "error": str(e)}
         if not candidates:

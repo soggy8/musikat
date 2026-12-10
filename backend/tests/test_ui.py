@@ -18,6 +18,7 @@ playwright_api = pytest.importorskip("playwright.sync_api")
 import uvicorn  # noqa: E402
 
 import app as app_module  # noqa: E402
+import downloads  # noqa: E402
 import subscriptions  # noqa: E402
 from services import clients  # noqa: E402
 
@@ -33,6 +34,10 @@ def _track(id_, name, artist="Pixies", album="Doolittle", album_id="ui-al1"):
 TRACKS = [_track("ui-t1", "Hey"), _track("ui-t2", "Debaser"), _track("ui-t3", "Wave of Mutilation")]
 ALBUM = {"id": "ui-al1", "name": "Doolittle", "artist": "Pixies", "artists": ["Pixies"], "album_art": None,
          "release_date": "1989-04-17", "total_tracks": 3, "tracks": TRACKS}
+# Not on the album, so still missing from the library when the picker tests run
+SINGLES = [_track("ui-t4", "Gigantic", album="Surfer Rosa", album_id="ui-al2"),
+           _track("ui-t5", "Where Is My Mind", album="Surfer Rosa", album_id="ui-al2"),
+           _track("ui-t6", "Cactus", album="Surfer Rosa", album_id="ui-al2")]
 ARTIST = {"id": "1001", "name": "Pixies", "artist_art": None,
           "albums": [{k: ALBUM[k] for k in ("id", "name", "artist", "album_art", "release_date", "total_tracks")}]}
 PLAYLIST = {"id": "pl1", "name": "Indie mix", "artist": "Someone", "album_art": None, "release_date": "",
@@ -42,7 +47,8 @@ PLAYLIST = {"id": "pl1", "name": "Indie mix", "artist": "Someone", "album_art": 
 class FakeCatalog:
     def search_tracks(self, query, limit=20):
         q = query.lower()
-        return [t for t in TRACKS if any(w in (t["name"] + " " + t["artist"]).lower() for w in q.split())][:limit]
+        return [t for t in TRACKS + SINGLES
+                if any(w in (t["name"] + " " + t["artist"]).lower() for w in q.split())][:limit]
 
     def search_albums(self, query, limit=20):
         return ARTIST["albums"] if "pixies" in query.lower() or "doolittle" in query.lower() else []
@@ -51,7 +57,7 @@ class FakeCatalog:
         return [{"id": "1001", "name": "Pixies", "artist_art": None}] if "pixies" in query.lower() else []
 
     def get_track_details(self, track_id):
-        return next((dict(t) for t in TRACKS if t["id"] == track_id), None)
+        return next((dict(t) for t in TRACKS + SINGLES if t["id"] == track_id), None)
 
     def get_album_details(self, album_id):
         return dict(ALBUM) if album_id == "ui-al1" else None
@@ -61,6 +67,55 @@ class FakeCatalog:
 
     def get_playlist_details(self, playlist_id):
         return dict(PLAYLIST) if playlist_id == "pl1" else None
+
+
+def _staged(base, ext):
+    path = f"{Path(base).with_suffix('')}.{ext}"
+    Path(path).write_bytes(b"\0" * 2048)
+    return path
+
+
+class FakeSoulseek:
+    """Two FLACs for every song; automatic downloads find nothing (so they fall back)."""
+
+    def __init__(self):
+        self.searched, self.picked = [], []
+
+    def find(self, track_info, formats=None):
+        name = track_info["name"]
+        return [
+            {"username": "alice", "filename": f"music\\Pixies\\Surfer Rosa\\01 {name}.flac", "size": 31_000_000,
+             "extension": "flac", "length": 211, "bit_depth": 16, "sample_rate": 44100, "free_slot": True,
+             "queue": 0, "speed": 900_000},
+            {"username": "bob", "filename": f"hires\\Pixies - {name}.flac", "size": 92_000_000, "extension": "flac",
+             "length": 212, "bit_depth": 24, "sample_rate": 96000, "free_slot": False, "queue": 4, "speed": 0},
+        ]
+
+    def download_one(self, cand, dest_base, progress=None):
+        self.picked.append(cand)
+        return {"success": True, "file_path": _staged(dest_base, "flac"), "format": "flac",
+                "username": cand["username"]}
+
+    def search_and_download(self, track_info, dest_base, progress=None, formats=None):
+        self.searched.append(track_info["name"])
+        return {"success": False, "error": "no matching file on Soulseek"}
+
+
+class FakeSoundCloud:
+    def __init__(self):
+        self.picked = []
+
+    def find(self, track_info):
+        return [{"url": "https://api.soundcloud.com/tracks/123", "page_url": "https://soundcloud.com/pixies/song",
+                 "title": track_info["name"], "uploader": "Pixies", "score": 0.91, "duration": 211}]
+
+    def download_one(self, c, track_info, output_path, output_format, audio_quality=None):
+        self.picked.append(c)
+        return {"success": True, "file_path": _staged(output_path, output_format), "match_title": c["title"],
+                "url": c["url"]}
+
+    def search_and_download(self, *a, **k):
+        return {"success": False, "error": "no matching track on SoundCloud"}
 
 
 def _free_port() -> int:
@@ -86,7 +141,22 @@ def server(tmp_path_factory):
         return {"success": True, "file_path": path, "match_title": name}
 
     mp.setattr(app_module.youtube_service, "search_and_download", fake_youtube)
+    mp.setattr(app_module.youtube_service, "search_candidates", lambda name, artist, info=None, num_results=5: {
+        "candidates": [
+            {"video_id": "aaaaaaaaaaa", "title": f"{artist} - {name} (Official Audio)", "channel": artist,
+             "duration": 211, "score": 0.93, "url": "https://music.youtube.com/watch?v=aaaaaaaaaaa"},
+            {"video_id": "bbbbbbbbbbb", "title": f"{name} (live)", "channel": "fan", "duration": 260,
+             "score": 0.41, "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb"},
+        ],
+        "needs_confirmation": False, "best_score": 0.93,
+    })
     mp.setattr(clients.metadata_service, "apply_metadata", lambda *a, **k: True)
+    soulseek, soundcloud = FakeSoulseek(), FakeSoundCloud()
+    mp.setattr(app_module.config, "SOULSEEK_ENABLED", True)
+    mp.setattr(app_module.config, "SOUNDCLOUD_ENABLED", True)
+    for module in (clients, downloads):
+        mp.setattr(module, "soulseek_service", soulseek)
+        mp.setattr(module, "soundcloud_service", soundcloud)
 
     port = _free_port()
     srv = uvicorn.Server(uvicorn.Config(app_module.app, host="127.0.0.1", port=port, log_level="warning"))
@@ -96,7 +166,7 @@ def server(tmp_path_factory):
         if srv.started:
             break
         time.sleep(0.05)
-    yield {"url": f"http://127.0.0.1:{port}/", "library": library}
+    yield {"url": f"http://127.0.0.1:{port}/", "library": library, "soulseek": soulseek, "soundcloud": soundcloud}
     srv.should_exit = True
     thread.join(timeout=5)
     mp.undo()
@@ -152,7 +222,7 @@ def test_tabs_switch_panels(page):
         assert page.eval_on_selector_all(".tab-panel:not(.hidden)", "els => els.length") == 1
 
 
-def test_search_and_download_a_song_to_the_browser(page):
+def test_search_and_download_a_song_to_the_browser(page, server):
     use_browser_downloads(page)
     search(page, "hey")
     page.wait_for_selector(".track-card")
@@ -162,6 +232,8 @@ def test_search_and_download_a_song_to_the_browser(page):
         page.click(".track-card [data-download-track='ui-t1']")
     assert download.value.suggested_filename.endswith((".m4a", ".mp3", ".opus", ".ogg", ".flac"))
     page.wait_for_selector(".status-item:has-text('Download started')", timeout=15000)
+    # "Best available" looks on Soulseek first, also for a single song
+    assert "Hey" in server["soulseek"].searched
 
 
 def test_album_into_the_library(page, server):
@@ -216,7 +288,64 @@ def test_a_shared_link_opens(page, server):
     assert page.evaluate("location.search") == ""
 
 
-def test_upgrade_needs_soulseek(page):
+def test_upgrade_shows_with_soulseek(page):
     page.click("#tabSettings")
-    page.wait_for_timeout(300)
-    assert not page.is_visible("#upgradeRow")
+    page.wait_for_selector("#upgradeRow:not(.hidden)")
+
+
+def wait_for_file(path, timeout=10):
+    for _ in range(int(timeout * 10)):
+        if path.exists():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def open_picker(page, track_id, query):
+    use_library(page)
+    search(page, query)
+    card = f".track-card[data-track-id='{track_id}']"
+    page.wait_for_selector(card)
+    page.hover(card)
+    page.click(f"{card} [data-pick-source]")
+    page.wait_for_selector("#sourceModal:not(.hidden)")
+
+
+def test_pick_a_soulseek_file(page, server):
+    open_picker(page, "ui-t4", "gigantic")
+    page.wait_for_selector(".source-tab.active:has-text('Soulseek (2)')", timeout=10000)
+    rows = page.locator("#sourceResults .candidate-card")
+    assert "FLAC 16-bit/44.1 kHz" in rows.nth(0).inner_text()
+    second = rows.nth(1).inner_text()
+    assert "FLAC 24-bit/96 kHz" in second and "queue 4" in second and "bob" in second
+    rows.nth(1).locator("button").click()
+    assert page.is_hidden("#sourceModal")
+    assert wait_for_file(server["library"] / "Pixies" / "Surfer Rosa" / "Gigantic.flac")
+    assert server["soulseek"].picked[-1]["username"] == "bob"
+    assert server["soulseek"].picked[-1]["filename"].endswith("Pixies - Gigantic.flac")
+
+
+def test_pick_a_soundcloud_track(page, server):
+    open_picker(page, "ui-t5", "mind")
+    page.click("[data-source-tab='soundcloud']")
+    page.wait_for_selector("#sourceResults .candidate-card")
+    link = page.get_attribute("#sourceResults .candidate-external", "href")
+    assert link == "https://soundcloud.com/pixies/song"
+    page.click("#sourceResults .candidate-select")
+    library = server["library"] / "Pixies" / "Surfer Rosa"
+    for _ in range(100):
+        if any(p.stem == "Where Is My Mind" for p in library.glob("*")):
+            break
+        time.sleep(0.1)
+    assert any(p.stem == "Where Is My Mind" for p in library.glob("*"))
+    assert server["soundcloud"].picked[-1]["url"] == "https://api.soundcloud.com/tracks/123"
+
+
+def test_youtube_tab_and_closing_the_picker(page):
+    open_picker(page, "ui-t6", "cactus")
+    page.click("[data-source-tab='youtube']")
+    page.wait_for_selector("#sourceResults .candidate-card")
+    text = page.inner_text("#sourceResults")
+    assert "93% match" in text and "41% match" in text and "(+49s)" in text  # the live version is longer
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#sourceModal")

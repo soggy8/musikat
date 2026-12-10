@@ -6,58 +6,54 @@ const activeDownloads = new Map();
 /** Last track + optional YouTube video id for the Retry button after a failed job */
 const pendingRetryByTrackId = new Map();
 
-async function downloadTrack(track, selectedVideoId = null) {
+/** Whether a download in the current Source setting starts with YouTube (then the
+ * match is checked here first, and an uncertain one opens the source picker). */
+function youtubeComesFirst() {
+    const source = getDownloadSource();
+    return source === 'youtube' || (source === 'auto' && !serverSources.soulseek);
+}
+
+/**
+ * Download a song. selectedVideoId: a YouTube video picked by the user.
+ * pick: a Soulseek file ({source: 'soulseek', username, filename, size}) or SoundCloud
+ * track ({source: 'soundcloud', url, title, uploader}) chosen in the source picker.
+ */
+async function downloadTrack(track, selectedVideoId = null, pick = null) {
     const trackId = track.id;
     // Tracks from a pasted link carry their own catalog, which may differ from the setting
     const provider = track.provider || getMetadataProvider();
 
     const place = getDownloadLocationPlace();
 
-    // If no video selected, first check if we need user confirmation
-    if (!selectedVideoId) {
+    if (!selectedVideoId && !pick && youtubeComesFirst()) {
         try {
             updateDownloadButton(trackId, true);
-            console.log('Fetching YouTube candidates for:', trackId);
             const candidatesResponse = await fetch(
                 resolveAppUrl(`api/youtube/candidates/${encodeURIComponent(trackId)}?provider=${encodeURIComponent(provider)}`),
             );
-            
             if (candidatesResponse.ok) {
                 const data = await candidatesResponse.json();
-                console.log('Candidates response:', data);
-                
-                // If confidence is low, show candidate selection modal
                 if (data.needs_confirmation && data.candidates && data.candidates.length > 0) {
-                    console.log('Low confidence, showing modal. Best score:', data.best_score);
+                    // Not sure which video is the song: let the user choose, from any source
                     updateDownloadButton(trackId, false);
-                    showCandidateModal(track, data.candidates, document.getElementById('downloadLocation').value);
+                    openSourcePicker(track, { uncertain: true, youtube: data.candidates });
                     return;
                 }
-                
-                // High confidence - use best match's video ID
                 if (data.candidates && data.candidates.length > 0) {
-                    console.log('High confidence, auto-selecting:', data.candidates[0].title);
                     selectedVideoId = data.candidates[0].video_id;
                 }
             } else {
-                // If candidates endpoint failed, try to get error message
                 let errorMsg = 'Failed to search YouTube';
                 try {
-                    const errorData = await candidatesResponse.json();
-                    errorMsg = errorDetail(errorData, errorMsg);
+                    errorMsg = errorDetail(await candidatesResponse.json(), errorMsg);
                 } catch (e) {
-                    // If we can't parse error, use default message
+                    // keep the default message
                 }
-                
-                console.error('Candidates fetch failed:', candidatesResponse.status, errorMsg);
-                
-                // Show error to user and don't proceed with download
                 showError(`Cannot search YouTube: ${errorMsg}. This may be due to YouTube blocking requests (403). Please configure YouTube cookies (see documentation) or try again later.`);
                 updateDownloadButton(trackId, false);
                 return;
             }
         } catch (err) {
-            console.error('Candidate check failed:', err);
             showError(`Failed to check YouTube candidates: ${err.message}. Please try again or configure YouTube cookies.`);
             updateDownloadButton(trackId, false);
             return;
@@ -80,7 +76,7 @@ async function downloadTrack(track, selectedVideoId = null) {
         const quality = (qualitySelect && qualitySelect.value) ? qualitySelect.value : defaultQuality;
         
         // Start download
-        pendingRetryByTrackId.set(trackId, { track, videoId: selectedVideoId || null });
+        pendingRetryByTrackId.set(trackId, { track, videoId: selectedVideoId || null, pick });
         const response = await fetch(resolveAppUrl('api/download'), {
             method: 'POST',
             headers: {
@@ -95,6 +91,10 @@ async function downloadTrack(track, selectedVideoId = null) {
                 provider: provider,
                 max_retries: getDownloadMaxRetries(),
                 source: getDownloadSource(),
+                ...(pick && pick.source === 'soulseek'
+                    ? { soulseek_file: { username: pick.username, filename: pick.filename, size: pick.size } } : {}),
+                ...(pick && pick.source === 'soundcloud'
+                    ? { soundcloud_track: { url: pick.url, title: pick.title, uploader: pick.uploader } } : {}),
                 ...navidromeLibraryField(place),
             }),
         });
@@ -123,96 +123,6 @@ async function downloadTrack(track, selectedVideoId = null) {
             showError(err.message || String(err));
         }
     }
-}
-
-// Candidate selection modal
-let pendingTrack = null;
-
-let pendingLocation = null;
-
-function getYouTubeUrl(videoId, source = 'yt-dlp') {
-    const baseUrl = source === 'ytmusic' ? 'https://music.youtube.com' : 'https://www.youtube.com';
-    return `${baseUrl}/watch?v=${encodeURIComponent(videoId)}`;
-}
-
-const EXTERNAL_LINK_SVG = `
-<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-  <path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3z"></path>
-  <path d="M5 5h6v2H7v10h10v-4h2v6H5V5z"></path>
-</svg>`;
-
-function showCandidateModal(track, candidates, location) {
-    pendingTrack = track;
-    pendingLocation = location;
-    
-    const modal = document.getElementById('candidateModal');
-    const trackInfoDisplay = document.getElementById('trackInfoDisplay');
-    const candidatesList = document.getElementById('candidatesList');
-    
-    // Show track info
-    trackInfoDisplay.innerHTML = `
-        <div class="looking-for">
-            <strong>Looking for:</strong> ${escapeHtml(track.name)} by ${escapeHtml(track.artist)}
-        </div>
-    `;
-    
-    // Show candidates
-    candidatesList.innerHTML = candidates.map((candidate) => `
-        <div class="candidate-card" data-video-id="${escapeHtml(candidate.video_id)}">
-            <div class="candidate-info">
-                <div class="candidate-title-row">
-                    <div class="candidate-title">${escapeHtml(candidate.title)}</div>
-                    <a
-                        class="candidate-external"
-                        href="${escapeHtml(getYouTubeUrl(candidate.video_id, candidate.source))}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Open on YouTube"
-                        aria-label="Open on YouTube"
-                    >${EXTERNAL_LINK_SVG}</a>
-                </div>
-                <div class="candidate-channel">${escapeHtml(candidate.channel)}</div>
-                <div class="candidate-meta">
-                    <span class="candidate-duration">${formatDuration(candidate.duration * 1000)}</span>
-                    <span class="candidate-score ${getScoreClass(candidate.score)}">${Math.round(candidate.score * 100)}% match</span>
-                </div>
-            </div>
-            <button class="btn btn-download candidate-select" data-video-id="${escapeHtml(candidate.video_id)}">
-                Select
-            </button>
-        </div>
-    `).join('');
-    
-    // Add click handlers
-    candidatesList.querySelectorAll('.candidate-select').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const videoId = btn.dataset.videoId;
-            const trackToDownload = pendingTrack;
-            const locationToUse = pendingLocation;
-            hideCandidateModal();
-            // Preserve the user's chosen location from when they clicked Download
-            if (locationToUse) {
-                const locationSelect = document.getElementById('downloadLocation');
-                if (locationSelect) locationSelect.value = locationToUse;
-            }
-            downloadTrack(trackToDownload, videoId);
-        });
-    });
-    
-    modal.classList.remove('hidden');
-}
-
-function hideCandidateModal() {
-    const modal = document.getElementById('candidateModal');
-    modal.classList.add('hidden');
-    pendingTrack = null;
-    pendingLocation = null;
-}
-
-function getScoreClass(score) {
-    if (score >= 0.8) return 'score-high';
-    if (score >= 0.5) return 'score-medium';
-    return 'score-low';
 }
 
 /** Only one status poller per track id (avoids parallel loops each firing a file download). */
@@ -277,7 +187,7 @@ function attachRetryButton(trackId, track) {
     btn.addEventListener('click', () => {
         const d = pendingRetryByTrackId.get(trackId);
         if (d && d.track) {
-            downloadTrack(d.track, d.videoId);
+            downloadTrack(d.track, d.videoId, d.pick);
         } else if (track) {
             downloadTrack(track, null);
         }
@@ -502,7 +412,8 @@ function removeStatusItem(trackId) {
 
 // Download buttons for a track (search results and the album window)
 function updateDownloadButton(trackId, downloading) {
-    document.querySelectorAll(`[data-download-track="${CSS.escape(String(trackId))}"]`).forEach((button) => {
+    const id = CSS.escape(String(trackId));
+    document.querySelectorAll(`[data-download-track="${id}"], [data-pick-source="${id}"]`).forEach((button) => {
         button.disabled = downloading;
         button.setAttribute('aria-busy', downloading ? 'true' : 'false');
     });
