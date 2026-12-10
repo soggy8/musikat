@@ -1,8 +1,8 @@
 # Musikat — Navidrome and local downloads
 
-Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **Soulseek** (lossless FLAC, optional), **YouTube** or **SoundCloud** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
+Search **Deezer** (default, no API key), **Apple Music** (no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **Soulseek** (lossless FLAC, optional), **YouTube** or **SoundCloud** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
 
-Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER` in `.env`.
+Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER` in `.env`. Apple Music is useful for songs Deezer lacks; it has no ISRCs (so no MusicBrainz IDs for its songs) and allows about 20 searches a minute, so Musikat caches its answers and paces long imports. Deezer, Spotify and Apple Music links all work when pasted or shared.
 
 ## Screenshots
 
@@ -94,7 +94,8 @@ Copy `backend/env.example` to `backend/.env` and adjust.
 
 | Variable | Description |
 |----------|-------------|
-| `DEFAULT_METADATA_PROVIDER` | `deezer` (default) or `spotify` |
+| `DEFAULT_METADATA_PROVIDER` | `deezer` (default), `apple` or `spotify` |
+| `ITUNES_COUNTRY` | Apple Music store to search, as a two-letter country code (default `us`) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Required if you use Spotify in the UI |
 | `SPOTIFY_REDIRECT_URI` | OAuth redirect (default `http://localhost:8000/callback`) |
 | `SPOTIFY_MARKET` | Optional two-letter country code; only show Spotify tracks playable there (default: all) |

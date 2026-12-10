@@ -291,7 +291,7 @@ function isCatalogLink(input) {
     try {
         const host = new URL(input).hostname.toLowerCase();
         return ['open.spotify.com', 'spotify.link', 'spotify.app.link', 'deezer.com', 'www.deezer.com',
-            'link.deezer.com', 'deezer.page.link'].includes(host);
+            'link.deezer.com', 'deezer.page.link', 'music.apple.com', 'itunes.apple.com'].includes(host);
     } catch {
         return false;
     }

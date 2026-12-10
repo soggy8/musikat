@@ -230,6 +230,7 @@ async def metadata_providers():
         "default": config.DEFAULT_METADATA_PROVIDER,
         "providers": [
             {"id": "deezer", "label": "Deezer", "configured": True},
+            {"id": "apple", "label": "Apple Music", "configured": True},
             {
                 "id": "spotify",
                 "label": "Spotify",
@@ -928,12 +929,12 @@ def spotify_page_names(kind: str, item_id: str) -> Optional[str]:
 
 @app.post("/api/link/resolve")
 def resolve_link(request: LinkResolveRequest):
-    """Album or playlist details for a pasted Deezer or Spotify link."""
+    """Album or playlist details for a pasted Deezer, Spotify or Apple Music link."""
     parsed = parse_catalog_url(request.url) or parse_catalog_url(expand_short_link(request.url))
     if not parsed:
         raise HTTPException(
             status_code=400,
-            detail="Not a Deezer or Spotify album, playlist, song or artist link.",
+            detail="Not a Deezer, Spotify or Apple Music album, playlist, song or artist link.",
         )
     provider = resolve_metadata_provider(parsed["provider"])
     if parsed["type"] in ("track", "artist"):

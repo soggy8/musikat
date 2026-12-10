@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 import config
 
-ALLOWED_METADATA_PROVIDERS = frozenset({"deezer", "spotify"})
+ALLOWED_METADATA_PROVIDERS = frozenset({"deezer", "spotify", "apple"})
 
 
 # The format becomes a file extension and an ffmpeg codec, so only known values are allowed.
@@ -128,7 +128,7 @@ _SHORT_LINK_HOSTS = {"link.deezer.com", "deezer.page.link", "spotify.link", "spo
 
 
 def parse_catalog_url(url: str) -> Optional[Dict[str, str]]:
-    """Deezer/Spotify album, playlist, track or artist link -> {provider, type, id}; None if not one."""
+    """Deezer/Spotify/Apple Music album, playlist, track or artist link -> {provider, type, id}; None if not one."""
     url = (url or "").strip()
     m = re.match(r"^spotify:(album|playlist|track|artist):([A-Za-z0-9]+)$", url)
     if m:
@@ -142,6 +142,14 @@ def parse_catalog_url(url: str) -> Optional[Dict[str, str]]:
     m = re.match(r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(album|playlist|track|artist)/(\d+)", url)
     if m:
         return {"provider": "deezer", "type": m.group(1), "id": m.group(2)}
+    # music.apple.com/us/album/name/123?i=456 is song 456 on album 123
+    m = re.match(r"^https?://(?:music|itunes)\.apple\.com/(?:[a-z]{2}/)?(album|song|artist)/(?:[^/?#]+/)?(\d+)(?:\?(.*))?", url)
+    if m:
+        kind, item_id = m.group(1), m.group(2)
+        song = re.search(r"(?:^|&)i=(\d+)", m.group(3) or "")
+        if kind == "album" and song:
+            return {"provider": "apple", "type": "track", "id": song.group(1)}
+        return {"provider": "apple", "type": "track" if kind == "song" else kind, "id": item_id}
     return None
 
 

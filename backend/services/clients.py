@@ -5,6 +5,7 @@ from typing import Optional
 import config
 
 from services.deezer import DeezerService
+from services.itunes import ITunesService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
 from services.soulseek import SoulseekService
@@ -13,6 +14,7 @@ from services.spotify import SpotifyService
 from services.youtube import YouTubeService
 
 deezer_service = DeezerService()
+apple_service = ITunesService()
 
 
 try:
@@ -41,5 +43,9 @@ soulseek_service = (
 
 
 def metadata_service_for(provider: str) -> Optional[object]:
-    """The catalog service for "deezer" or "spotify"; None when Spotify is not configured."""
-    return deezer_service if provider == "deezer" else spotify_service
+    """The catalog service for "deezer", "apple" or "spotify"; None when Spotify is not configured."""
+    if provider == "deezer":
+        return deezer_service
+    if provider == "apple":
+        return apple_service
+    return spotify_service
