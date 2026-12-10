@@ -203,7 +203,18 @@ async function handleSearch() {
             if (!response.ok) throw new Error(errorDetail(data, 'Could not open this link'));
             if (!isCurrent()) return;
             hideLoading();
-            renderCollectionModal(data);
+            if (data.type === 'search') {
+                // Spotify link on a server without Spotify: search for what it names
+                searchInput.value = data.query;
+                setSearchType(data.search_type || 'tracks'); // runs the search
+            } else if (data.type === 'artist') {
+                showArtistAlbums(data.id, data.provider);
+            } else if (data.type === 'track') {
+                showResults();
+                displayTracks([{ ...data.track, provider: data.provider }]);
+            } else {
+                renderCollectionModal(data);
+            }
         } catch (err) {
             if (!isCurrent()) return;
             hideLoading();
@@ -265,8 +276,18 @@ async function searchCatalog(path, query, signal, failMessage) {
     return await response.json();
 }
 
+/** What to search for when something is shared to Musikat: the first link in the
+ * shared url, text or title (apps put it in different fields), else the text itself. */
+function sharedSearchQuery(url, text, title) {
+    for (const field of [url, text, title]) {
+        const m = String(field || '').match(/(https?:\/\/\S+|spotify:[a-z]+:[A-Za-z0-9]+)/);
+        if (m) return m[1].replace(/[),.]+$/, '');
+    }
+    return String(text || title || '').trim().slice(0, 200);
+}
+
 function isCatalogLink(input) {
-    if (/^spotify:(album|playlist):/i.test(input)) return true;
+    if (/^spotify:(album|playlist|track|artist):/i.test(input)) return true;
     try {
         const host = new URL(input).hostname.toLowerCase();
         return ['open.spotify.com', 'spotify.link', 'spotify.app.link', 'deezer.com', 'www.deezer.com',

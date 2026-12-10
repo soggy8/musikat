@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import quote, unquote
 
+import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -210,6 +211,9 @@ WEB_MANIFEST = {
         {"src": "static/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
         {"src": "static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
     ],
+    # Installed on Android, Musikat shows up in the share menu: a shared Spotify,
+    # Deezer or YouTube link (or song name) opens as /?url=…&text=…&title=…
+    "share_target": {"action": "./", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}},
 }
 
 
@@ -896,6 +900,31 @@ def import_sources():
     return {"lastfm": bool(config.LASTFM_API_KEY)}
 
 
+def spotify_page_names(kind: str, item_id: str) -> Optional[str]:
+    """"M83 Midnight City" (or "M83" for an artist) from the public Spotify page."""
+    import html as html_lib
+
+    try:
+        r = requests.get(f"https://open.spotify.com/{kind}/{item_id}", timeout=10,
+                         headers={"User-Agent": "Mozilla/5.0 (compatible; Musikat)"})
+    except requests.RequestException:
+        return None
+    if r.status_code != 200:
+        return None
+
+    def meta(prop: str) -> str:
+        m = re.search(rf'<meta property="og:{prop}" content="([^"]*)"', r.text)
+        return html_lib.unescape(m.group(1)).strip() if m else ""
+
+    title = meta("title")
+    if not title:
+        return None
+    if kind == "artist":
+        return title
+    artist = meta("description").split(" · ")[0].strip()  # "M83 · Hurry Up… · Song · 2011"
+    return f"{artist} {title}".strip()
+
+
 @app.post("/api/link/resolve")
 def resolve_link(request: LinkResolveRequest):
     """Album or playlist details for a pasted Deezer or Spotify link."""
@@ -903,9 +932,24 @@ def resolve_link(request: LinkResolveRequest):
     if not parsed:
         raise HTTPException(
             status_code=400,
-            detail="Not a Deezer or Spotify album or playlist link.",
+            detail="Not a Deezer or Spotify album, playlist, song or artist link.",
         )
     provider = resolve_metadata_provider(parsed["provider"])
+    if parsed["type"] in ("track", "artist"):
+        if metadata_service_for(provider) is None:
+            # A Spotify link on a server without Spotify credentials: search the
+            # default catalog for what the public Spotify page names
+            found = spotify_page_names(parsed["type"], parsed["id"])
+            if not found:
+                raise HTTPException(status_code=400, detail="Spotify is not set up here, and the link's page could not be read.")
+            return {"type": "search", "query": found, "search_type": "artists" if parsed["type"] == "artist" else "tracks"}
+        svc = get_metadata_service(provider)
+        if parsed["type"] == "artist":
+            return {"type": "artist", "provider": provider, "id": parsed["id"]}
+        track = svc.get_track_details(parsed["id"])
+        if not track:
+            raise HTTPException(status_code=404, detail="Song not found")
+        return {"type": "track", "provider": provider, "track": track}
     if parsed["type"] == "playlist":
         data = _get_playlist_or_404(provider, parsed["id"])
     else:

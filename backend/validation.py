@@ -128,18 +128,18 @@ _SHORT_LINK_HOSTS = {"link.deezer.com", "deezer.page.link", "spotify.link", "spo
 
 
 def parse_catalog_url(url: str) -> Optional[Dict[str, str]]:
-    """Deezer/Spotify album or playlist link -> {provider, type, id}; None if not one."""
+    """Deezer/Spotify album, playlist, track or artist link -> {provider, type, id}; None if not one."""
     url = (url or "").strip()
-    m = re.match(r"^spotify:(album|playlist):([A-Za-z0-9]+)$", url)
+    m = re.match(r"^spotify:(album|playlist|track|artist):([A-Za-z0-9]+)$", url)
     if m:
         return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
     m = re.match(
-        r"^https?://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:user/[^/]+/)?(album|playlist)/([A-Za-z0-9]+)",
+        r"^https?://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:user/[^/]+/)?(album|playlist|track|artist)/([A-Za-z0-9]+)",
         url,
     )
     if m:
         return {"provider": "spotify", "type": m.group(1), "id": m.group(2)}
-    m = re.match(r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(album|playlist)/(\d+)", url)
+    m = re.match(r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(album|playlist|track|artist)/(\d+)", url)
     if m:
         return {"provider": "deezer", "type": m.group(1), "id": m.group(2)}
     return None

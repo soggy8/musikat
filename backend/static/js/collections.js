@@ -241,12 +241,13 @@ function renderArtistHeader(artist) {
     document.getElementById('downloadArtistBtn')?.addEventListener('click', () => startArtistDownload(artist));
 }
 
-async function showArtistAlbums(artistId) {
+async function showArtistAlbums(artistId, provider = null) {
+    provider = provider || getMetadataProvider();
     try {
         showLoading();
         resetKbdNav();
         const response = await fetch(
-            resolveAppUrl(`api/artist/${encodeURIComponent(artistId)}?provider=${encodeURIComponent(getMetadataProvider())}`),
+            resolveAppUrl(`api/artist/${encodeURIComponent(artistId)}?provider=${encodeURIComponent(provider)}`),
         );
         if (!response.ok) {
             const err = await response.json().catch(() => ({}));
@@ -254,6 +255,7 @@ async function showArtistAlbums(artistId) {
         }
         const artist = await response.json();
         if (!artist.id) artist.id = artistId;
+        artist.provider = provider;
         hideLoading();
         showResults();
         displayAlbums(artist.albums || []);

@@ -29,6 +29,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **"In library" marks:** songs, albums and artists already in your Navidrome library are marked, even when their files are named differently or are in another format. Albums you only partly have offer "Download missing".
 - Web UI with toasts, a download queue that folds into a corner button, and status polling
 - **Install as an app:** on a phone, "Add to Home Screen" (Safari) or "Install app" (Chrome) opens Musikat full screen with its own icon. Works behind a reverse-proxy subpath and with `AUTH_PASSWORD` (the manifest and icons are the only public files).
+- **Share to Musikat:** installed on Android, Musikat appears in the share menu. Share a song, artist, album or playlist from Spotify, Deezer or YouTube (or just a song name) and it opens right at that song, artist or list. Song and artist links can also be pasted into the search box. Spotify links work without Spotify credentials: Musikat reads the song's name from its public page and searches your catalog.
 - Background **library sync** (optional): scan Navidrome folders and align “already downloaded” state with the catalog
 
 ## Architecture
@@ -208,7 +209,7 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 | POST | `/api/download/artist` | Every album of an artist (up to 50) into a Navidrome library; skips songs you have |
 | POST | `/api/download` | Body includes `track_id`, `location` (`local` \| `navidrome`), optional `navidrome_library` (absolute path; must match server config), `provider`, format/quality |
 | POST | `/api/download/album` | Album download; same `location` / `navidrome_library` pattern |
-| POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album or playlist link). Returns the album or playlist with its tracks, `type` and `provider` |
+| POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album, playlist, song or artist link). Returns the album or playlist with its tracks; `{type: "track", track}`; `{type: "artist", id}`; or, for Spotify links without Spotify set up, `{type: "search", query}` |
 | GET | `/api/playlist/{id}` | Playlist with tracks; `?provider=` |
 | POST | `/api/download/playlist` | Body: `playlist_id`, `provider`, plus the same options as album downloads |
 | GET | `/api/upgrade/files` | Lossy files in a library. Query: `navidrome_library`, `q`, `offset`, `limit` |

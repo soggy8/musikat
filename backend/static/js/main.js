@@ -143,3 +143,14 @@ document.getElementById('downloadAlbumBtn')?.addEventListener('click', downloadA
 document.getElementById('albumModal')?.addEventListener('click', (e) => {
     if (e.target.id === 'albumModal') hideAlbumModal();
 });
+
+// Opened from the phone's share menu (installed app on Android): /?url=…&text=…&title=…
+(function openSharedItem() {
+    const params = new URLSearchParams(window.location.search);
+    if (!['url', 'text', 'title'].some((k) => params.has(k))) return;
+    const query = sharedSearchQuery(params.get('url'), params.get('text'), params.get('title'));
+    history.replaceState(null, '', window.location.pathname);
+    if (!query) return;
+    searchInput.value = query;
+    handleSearch();
+})();
