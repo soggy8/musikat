@@ -19,6 +19,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 import config
+import notify
 import playlist_files
 from services.errors import CatalogUnavailable
 from services.clients import (
@@ -77,6 +78,9 @@ def _run_logged(fn, *args) -> None:
         fn(*args)
     except Exception:
         traceback.print_exc()
+    finally:
+        if args and isinstance(args[0], str):
+            _job_labels.pop(args[0], None)
 
 
 def submit_download(fn, *args) -> None:
@@ -234,10 +238,15 @@ def get_duplicate_download_reason(
     return None
 
 
+# "Artist - Title" of running jobs, for failure notifications
+_job_labels: Dict[str, str] = {}
+
+
 def _fail(job_id: str, message: str) -> None:
     """Mark a job failed and remove whatever it staged (partial downloads, .part files)."""
     upsert_job(job_id, status="error", message=message, progress=0)
     shutil.rmtree(_job_dir(job_id), ignore_errors=True)
+    notify.download_failed(_job_labels.pop(job_id, ""), message)
 
 
 def _deliver(
@@ -253,6 +262,7 @@ def _deliver(
     staged file for the browser to fetch. record = (track_id, provider) to remember
     as downloaded."""
     if location != "navidrome":
+        _job_labels.pop(job_id, None)
         filename = quote(os.path.basename(file_path), safe="")
         upsert_job(job_id, status="completed", message="Track ready for download" + note,
                    file_path=file_path, download_url=f"api/download/file/{quote(job_id, safe='')}?filename={filename}",
@@ -273,6 +283,7 @@ def _deliver(
     )
     upsert_job(job_id, status="completed", message=message + note, file_path=str(target_path),
                stage="completed", progress=100)
+    _job_labels.pop(job_id, None)
     if record and record[0]:
         record_completed_download(*record)
 
@@ -356,6 +367,7 @@ def download_and_process(
         if not track_info:
             _fail(track_id, "Could not fetch track information")
             return
+        _job_labels[track_id] = f"{track_info.get('artist')} - {track_info.get('name')}"
 
         if location == "navidrome" and physical_track_file_exists(
             track_info, location, output_format, navidrome_library_path

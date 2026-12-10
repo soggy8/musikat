@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import config
+import notify
 import playlist_files
 from downloads import plan_track_batch, skip_summary
 from services import importers
@@ -258,10 +259,13 @@ def check(sub_id: str, get_service: Callable[[str], Any]) -> Optional[Dict]:
                  last_checked_ms=_now_ms())
             if result.get("songs") is not None and sub["options"].get("playlist_file", True):
                 _save_playlist_file(sub, result["songs"])
+            if result.get("queued"):
+                notify.new_music(sub["name"], result["message"])
         except Exception as e:
             detail = getattr(e, "detail", None) or str(e) or type(e).__name__
             print(f"Subscription check failed for {sub['name']}: {detail}")
             _set(sub_id, status="idle", last_result=f"Check failed: {detail}", last_checked_ms=_now_ms())
+            notify.download_failed(f"Checking {sub['name']}", str(detail))
     return get(sub_id)
 
 

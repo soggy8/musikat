@@ -117,6 +117,16 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Notifications (see notify.py): addresses to send to, and which events
+NOTIFY_URLS = [
+    u for u in re.split(r"[\s,]+", os.getenv("NOTIFY_URLS", "").strip())
+    if re.match(r"^(json\+)?https?://\S+$", u)
+]
+NOTIFY_ON = {
+    e for e in (x.strip().lower() for x in os.getenv("NOTIFY_ON", "new_music,failed").split(","))
+    if e in ("new_music", "failed")
+}
+
 # Playlists written into the library as .m3u files, which Navidrome imports:
 # synced playlists, and playlists or imports downloaded into the library
 PLAYLIST_FILES_ENABLED = os.getenv("PLAYLIST_FILES", "true").lower().strip() in ("1", "true", "yes", "on")
