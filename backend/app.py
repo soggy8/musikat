@@ -892,6 +892,7 @@ async def get_available_formats():
         # Soulseek files keep their own format; the format above is for YouTube downloads
         "soulseek_enabled": config.SOULSEEK_ENABLED,
         "soulseek_formats": config.SOULSEEK_FORMATS if config.SOULSEEK_ENABLED else [],
+        "soundcloud_enabled": config.SOUNDCLOUD_ENABLED,
     }
 
 @app.get("/api/health")

@@ -134,6 +134,8 @@ SOULSEEK_STALL_TIMEOUT_SEC = max(10, _number("SOULSEEK_STALL_TIMEOUT_SEC", "60")
 # Peers to try per track before falling back to YouTube
 SOULSEEK_MAX_PEERS = max(1, _number("SOULSEEK_MAX_PEERS", "3"))
 SOULSEEK_ENABLED = bool(SLSKD_URL and SLSKD_API_KEY and SLSKD_DOWNLOADS_DIR)
+# SoundCloud (through yt-dlp, no account) when YouTube has no match or refuses
+SOUNDCLOUD_ENABLED = os.getenv("SOUNDCLOUD_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 if SLSKD_URL and not SOULSEEK_ENABLED:
     print("Soulseek is off: SLSKD_URL is set, but SLSKD_API_KEY or SLSKD_DOWNLOADS_DIR is missing")
 

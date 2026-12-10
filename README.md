@@ -1,6 +1,6 @@
 # Musikat — Navidrome and local downloads
 
-Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **Soulseek** (lossless FLAC, optional) or **YouTube** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
+Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **Soulseek** (lossless FLAC, optional), **YouTube** or **SoundCloud** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
 
 Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER` in `.env`.
 
@@ -18,6 +18,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **Artist pages:** see an artist's albums and singles and download the whole discography into a Navidrome library in one click
 - **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
 - **Soulseek (optional):** lossless FLAC downloads through [slskd](https://github.com/slskd/slskd), falling back to YouTube when a song isn't found. See [Soulseek](#soulseek-lossless-downloads).
+- **SoundCloud fallback:** when YouTube has no match or blocks the server, the song is looked for on SoundCloud (no account needed). Only uploads with the same title, artist and length are taken, so covers, remixes and 30-second previews of paid tracks are skipped. **Settings → Source** can also pick one source only. Turn it off with `SOUNDCLOUD_ENABLED=false`.
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
 - Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
@@ -177,8 +178,8 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 ## How it works
 
 1. **Search** — Deezer or Spotify returns track/album metadata and IDs.
-2. **Match** — with Soulseek set up, slskd searches and the best matching file is chosen; otherwise (or when nothing matches) YouTube candidates are chosen (with optional confirmation if confidence is low).
-3. **Download** — slskd fetches the Soulseek file, or yt-dlp fetches YouTube audio and FFmpeg converts if needed.
+2. **Match** — with Soulseek set up, slskd searches and the best matching file is chosen; otherwise (or when nothing matches) YouTube candidates are chosen (with optional confirmation if confidence is low). If YouTube has nothing usable, SoundCloud is searched.
+3. **Download** — slskd fetches the Soulseek file, or yt-dlp fetches the YouTube or SoundCloud audio and FFmpeg converts if needed.
 4. **Tag** — Metadata service writes tags and artwork.
 5. **Deliver** — Either serve to the browser or copy into the chosen Navidrome root; optional Navidrome API notification for scanning.
 

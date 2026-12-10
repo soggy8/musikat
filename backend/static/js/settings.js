@@ -44,13 +44,19 @@ function getDownloadSource() {
     return row && !row.classList.contains('hidden') && el ? el.value : 'auto';
 }
 
-function initDownloadSource(enabled, formats) {
+// Source choice, shown when the server has more than YouTube
+function initDownloadSource(soulseek, formats, soundcloud) {
     const row = document.getElementById('downloadSourceRow');
     const el = document.getElementById('downloadSource');
-    if (!row || !el || !enabled) return;
+    if (!row || !el || !(soulseek || soundcloud)) return;
     row.classList.remove('hidden');
+    for (const opt of [...el.options]) {
+        if ((opt.value === 'soulseek' && !soulseek) || (opt.value === 'soundcloud' && !soundcloud)) opt.remove();
+    }
     const kinds = (formats || []).map(f => f.toUpperCase()).join('/');
-    if (kinds) el.options[0].textContent = `Soulseek (${kinds}), then YouTube if not found`;
+    const chain = [soulseek ? `Soulseek${kinds ? ` (${kinds})` : ''}` : null, 'YouTube', soundcloud ? 'SoundCloud' : null]
+        .filter(Boolean);
+    el.options[0].textContent = `${chain.join(', then ')} if not found`;
     selectIfPresent(el, loadSetting(SETTINGS_STORAGE.source), 'auto');
     el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.source, el.value));
 }
@@ -206,7 +212,7 @@ async function loadFormatOptions() {
             availableQualities = data.qualities || [];
             defaultFormat = data.default_format || 'm4a';
             defaultQuality = data.default_quality || '192';
-            initDownloadSource(data.soulseek_enabled, data.soulseek_formats);
+            initDownloadSource(data.soulseek_enabled, data.soulseek_formats, data.soundcloud_enabled);
             
             audioFormatSelect.innerHTML = availableFormats.map(fmt =>
                 `<option value="${escapeHtml(fmt.value)}">${escapeHtml(fmt.label)} - ${escapeHtml(fmt.description)}</option>`

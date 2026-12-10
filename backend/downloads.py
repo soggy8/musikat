@@ -25,6 +25,7 @@ from services.clients import (
     metadata_service_for,
     navidrome_service,
     soulseek_service,
+    soundcloud_service,
     youtube_service,
 )
 from utils import library_index
@@ -325,6 +326,7 @@ def download_and_process(
         print(f"Downloading track {track_id} ({location}): {download_path}")
 
         note = ""
+        skipped: List[str] = []  # why earlier sources weren't used, for the job message
         if soulseek_service and not video_id and source in ("auto", "soulseek"):
             result = _from_soulseek(track_id, track_info, download_path)
             if result.get("success"):
@@ -340,9 +342,10 @@ def download_and_process(
                 return
             print(f"Soulseek failed for {track_id} ({result.get('error')}); trying YouTube")
             note = f" (from YouTube; Soulseek: {result.get('error')})"
+            skipped.append(f"Soulseek: {result.get('error')}")
 
-        max_attempts = 1 + clamp_download_retries(max_retries)
-        download_result: Dict = {}
+        max_attempts = 1 + clamp_download_retries(max_retries) if source != "soundcloud" else 0
+        download_result: Dict = {"error": "SoundCloud only"}
         for attempt in range(max_attempts):
             if attempt > 0:
                 delay_sec = min(8, 2 ** (attempt - 1))
@@ -357,6 +360,21 @@ def download_and_process(
             )
             if download_result.get("success"):
                 break
+        if not download_result.get("success") and soundcloud_service and not video_id and source in ("auto", "soundcloud"):
+            if source == "auto":
+                skipped.append(f"YouTube: {download_result.get('error', 'Unknown error')}")
+            upsert_job(track_id, status="processing", message="Searching SoundCloud and downloading...",
+                       stage="downloading", progress=50)
+            download_result = soundcloud_service.search_and_download(
+                track_info, download_path, output_format, audio_quality,
+                progress=lambda msg: upsert_job(track_id, status="processing", message=msg,
+                                                stage="downloading", progress=55),
+            )
+            if download_result.get("success"):
+                note = f" (from SoundCloud, match: \u201c{download_result.get('match_title')}\u201d" \
+                       + "".join(f"; {s}" for s in skipped) + ")"
+            else:
+                download_result["error"] = "; ".join(skipped + [f"SoundCloud: {download_result.get('error')}"])
         if not download_result.get("success"):
             _fail(track_id, f"Download failed: {download_result.get('error', 'Unknown error')}")
             return

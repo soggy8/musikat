@@ -8,6 +8,7 @@ from services.deezer import DeezerService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
 from services.soulseek import SoulseekService
+from services.soundcloud import SoundCloudService
 from services.spotify import SpotifyService
 from services.youtube import YouTubeService
 
@@ -29,6 +30,8 @@ metadata_service = MetadataService()
 
 navidrome_service = NavidromeService()
 
+
+soundcloud_service = SoundCloudService(youtube_service) if config.SOUNDCLOUD_ENABLED else None
 
 # None unless SLSKD_URL, SLSKD_API_KEY and SLSKD_DOWNLOADS_DIR are set
 soulseek_service = (

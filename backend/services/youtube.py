@@ -549,6 +549,10 @@ class YouTubeService:
 
     def download_by_video_id(self, video_id: str, output_path: str, output_format: str = None, audio_quality: str = None) -> Dict:
         """Download a specific YouTube video by ID"""
+        return self.download_url(f"https://www.youtube.com/watch?v={video_id}", output_path, output_format, audio_quality)
+
+    def download_url(self, url: str, output_path: str, output_format: str = None, audio_quality: str = None) -> Dict:
+        """Download the audio of any page yt-dlp supports (YouTube, SoundCloud) and convert it."""
         output_format = (output_format or self.output_format or "mp3").strip().lower()
         audio_quality = audio_quality or self.audio_quality
 
@@ -602,7 +606,6 @@ class YouTubeService:
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                url = f"https://www.youtube.com/watch?v={video_id}"
                 info = ydl.extract_info(url, download=True)
 
                 actual_path = self._resolve_downloaded_audio(
@@ -623,7 +626,7 @@ class YouTubeService:
         except Exception as e:
             error_msg = str(e)
             # Not a bare '403' check: video ids in the message can contain "403"
-            if re.search(r"HTTP Error 403|\bForbidden\b", error_msg):
+            if re.search(r"HTTP Error 403|\bForbidden\b", error_msg) and "youtube" in url:
                 error_msg = "YouTube blocked the request (HTTP 403). Try again in a few minutes."
             return {
                 'success': False,

@@ -20,6 +20,7 @@ def pytest_configure(config) -> None:
     os.environ["NAVIDROME_MUSIC_PATH"] = str(root / "navidrome")
     os.environ["NAVIDROME_SYNC_ENABLED"] = "false"
     os.environ["LYRICS_ENABLED"] = "false"  # no LRCLIB calls from tests
+    os.environ["SOUNDCLOUD_ENABLED"] = "false"  # no SoundCloud searches when a fake YouTube fails
 
 
 import pytest
