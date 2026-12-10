@@ -37,6 +37,8 @@ from downloads import (  # noqa: E402
 from models import (  # noqa: E402
     AlbumDownloadRequest,
     ArtistDownloadRequest,
+    ImportDownloadRequest,
+    ImportRequest,
     DownloadRequest,
     LinkResolveRequest,
     PlaylistDownloadRequest,
@@ -46,6 +48,7 @@ from models import (  # noqa: E402
     TrackResponse,
     TracksExistsRequest,
 )
+from services import importers  # noqa: E402
 from services.errors import CatalogUnavailable  # noqa: E402
 from services.clients import (  # noqa: E402
     deezer_service,
@@ -646,6 +649,98 @@ def download_playlist(request: PlaylistDownloadRequest):
         source=resolve_source(request.source),
     )
     return {**result, "playlist_id": request.playlist_id}
+
+
+# ============ IMPORT (CSV, M3U, ListenBrainz, Last.fm) ============
+
+_imports: Dict[str, Dict] = {}
+_imports_lock = threading.Lock()
+MAX_IMPORTS_KEPT = 20
+
+_IMPORT_READERS = {
+    "csv": lambda r: {"name": r.name or "Imported CSV", "songs": importers.parse_csv(r.text or "")},
+    "m3u": lambda r: {"name": r.name or "Imported playlist", "songs": importers.parse_m3u(r.text or "")},
+    "listenbrainz_playlist": lambda r: importers.listenbrainz_playlist(r.value or ""),
+    "listenbrainz_loved": lambda r: importers.listenbrainz_loved(r.value or ""),
+    "listenbrainz_top": lambda r: importers.listenbrainz_top(r.value or ""),
+    "lastfm_loved": lambda r: importers.lastfm_loved(r.value or ""),
+    "lastfm_top": lambda r: importers.lastfm_top(r.value or ""),
+}
+
+
+@app.post("/api/import")
+def start_import(request: ImportRequest):
+    """Read a song list and start matching it to the catalog in the background."""
+    reader = _IMPORT_READERS.get(request.kind)
+    if not reader:
+        raise HTTPException(status_code=400, detail=f"Unknown import kind. Use one of: {', '.join(_IMPORT_READERS)}")
+    provider = resolve_metadata_provider(request.provider)
+    svc = get_metadata_service(provider)
+    try:
+        listing = reader(request)
+    except importers.ImportFailed as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    songs = listing["songs"]
+    if not songs:
+        raise HTTPException(status_code=400, detail="No songs found in this list.")
+
+    import_id = secrets.token_hex(6)
+    job = {"id": import_id, "name": listing["name"][:200], "provider": provider, "status": "matching",
+           "done": 0, "total": len(songs), "matches": [], "error": None}
+    with _imports_lock:
+        _imports[import_id] = job
+        for old in list(_imports)[:-MAX_IMPORTS_KEPT]:
+            del _imports[old]
+
+    def run() -> None:
+        try:
+            job["matches"] = importers.match_tracks(
+                songs, svc.search_tracks, progress=lambda n: job.__setitem__("done", n))
+            job["status"] = "done"
+        except Exception as e:
+            job["status"], job["error"] = "error", str(e)
+
+    threading.Thread(target=run, daemon=True, name=f"import-{import_id}").start()
+    return {"import_id": import_id, "name": job["name"], "total": job["total"]}
+
+
+def _get_import(import_id: str) -> Dict:
+    job = _imports.get(import_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Import not found (it may have expired; start it again).")
+    return job
+
+
+@app.get("/api/import/{import_id}")
+def get_import(import_id: str):
+    """Matching progress, then every song with its catalog match (track is null when none was found)."""
+    job = _get_import(import_id)
+    return {k: job[k] for k in ("id", "name", "provider", "status", "done", "total", "error")} | {
+        "matches": job["matches"] if job["status"] == "done" else [],
+    }
+
+
+@app.post("/api/import/{import_id}/download")
+def download_import(import_id: str, request: ImportDownloadRequest):
+    """Download the chosen matches like a playlist."""
+    job = _get_import(import_id)
+    if job["status"] != "done":
+        raise HTTPException(status_code=409, detail="The songs are still being matched.")
+    wanted = set(request.track_ids)
+    tracks = [m["track"] for m in job["matches"] if m["track"] and str(m["track"]["id"]) in wanted]
+    if not tracks:
+        raise HTTPException(status_code=400, detail="Choose at least one matched song.")
+    result = queue_track_batch(
+        f"import-{import_id}", job["name"], "", tracks, job["provider"], request.location,
+        request.format, request.quality, request.max_retries, request.navidrome_library,
+        kind="playlist", source=resolve_source(request.source),
+    )
+    return {**result, "batch_id": f"import-{import_id}"}
+
+
+@app.get("/api/import-sources")
+def import_sources():
+    return {"lastfm": bool(config.LASTFM_API_KEY)}
 
 
 @app.post("/api/link/resolve")

@@ -113,6 +113,9 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Importing loved/top songs from Last.fm needs an API key (free at https://www.last.fm/api)
+LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "").strip()
+
 # YouTube Configuration
 YOUTUBE_COOKIES_PATH = _path(os.getenv("YOUTUBE_COOKIES_PATH")) if os.getenv("YOUTUBE_COOKIES_PATH", "").strip() else ""  # Path to YouTube cookies file (Netscape format) for yt-dlp
 

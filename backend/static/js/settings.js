@@ -282,35 +282,29 @@ function initializeFormatOptions() {
     }
 }
 
+// Tabs: each .tab-btn shows the panel named in its aria-controls
 function setupMainTabs() {
-    const tabSearch = document.getElementById('tabSearch');
-    const tabSettings = document.getElementById('tabSettings');
-    const panelSearch = document.getElementById('panelSearch');
-    const panelSettings = document.getElementById('panelSettings');
-    if (!tabSearch || !tabSettings || !panelSearch || !panelSettings) return;
-
-    function showSearch() {
-        panelSearch.classList.remove('hidden');
-        panelSettings.classList.add('hidden');
-        tabSearch.classList.add('active');
-        tabSettings.classList.remove('active');
-        tabSearch.setAttribute('aria-selected', 'true');
-        tabSettings.setAttribute('aria-selected', 'false');
-    }
-
-    function showSettings() {
-        panelSearch.classList.add('hidden');
-        panelSettings.classList.remove('hidden');
-        tabSearch.classList.remove('active');
-        tabSettings.classList.add('active');
-        tabSearch.setAttribute('aria-selected', 'false');
-        tabSettings.setAttribute('aria-selected', 'true');
-        loadDownloadLocations();
-        refreshLibraryIndexStats();
-    }
-
-    tabSearch.addEventListener('click', showSearch);
-    tabSettings.addEventListener('click', showSettings);
+    const tabs = [...document.querySelectorAll('.main-tabs .tab-btn')];
+    const onShow = {
+        panelSettings: () => {
+            loadDownloadLocations();
+            refreshLibraryIndexStats();
+        },
+        panelImport: () => typeof initImportPanel === 'function' && initImportPanel(),
+    };
+    tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+            tabs.forEach((t) => {
+                const selected = t === tab;
+                t.classList.toggle('active', selected);
+                t.setAttribute('aria-selected', selected ? 'true' : 'false');
+                const panel = document.getElementById(t.getAttribute('aria-controls'));
+                if (panel) panel.classList.toggle('hidden', !selected);
+            });
+            const show = onShow[tab.getAttribute('aria-controls')];
+            if (show) show();
+        });
+    });
 }
 
 // ============ LIBRARY INDEX ============

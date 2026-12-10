@@ -83,6 +83,27 @@ class PlaylistDownloadRequest(BaseModel):
     source: Optional[str] = None
 
 
+class ImportRequest(BaseModel):
+    """A song list to match to the catalog. kind: csv, m3u (text holds the file),
+    listenbrainz_playlist (value is a link), listenbrainz_loved, listenbrainz_top,
+    lastfm_loved, lastfm_top (value is a user name)."""
+    kind: str
+    text: Optional[str] = Field(None, max_length=2_000_000)
+    value: Optional[str] = Field(None, max_length=300)
+    name: Optional[str] = Field(None, max_length=200)  # file name, used as the list's name
+    provider: Optional[str] = None
+
+
+class ImportDownloadRequest(BaseModel):
+    track_ids: List[str] = Field(..., max_length=1000)
+    location: Optional[str] = "local"
+    format: Optional[str] = None
+    quality: Optional[str] = None
+    max_retries: Optional[int] = 0
+    navidrome_library: Optional[str] = None
+    source: Optional[str] = None
+
+
 class ArtistDownloadRequest(BaseModel):
     artist_id: str
     location: Optional[str] = "local"  # 'local' or 'navidrome'

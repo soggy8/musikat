@@ -35,6 +35,7 @@
 
         <nav class="main-tabs" role="tablist" aria-label="Main">
             <button type="button" id="tabSearch" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panelSearch">Search</button>
+            <button type="button" id="tabImport" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelImport">Import</button>
             <button type="button" id="tabSettings" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelSettings">Settings</button>
         </nav>
 
@@ -132,6 +133,47 @@
                 </div>
             </div>
             <div id="statusContent" class="status-content"></div>
+        </div>
+
+        <div id="panelImport" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabImport">
+            <div class="settings-section import-section">
+                <h2 class="settings-heading">Import a song list</h2>
+                <p class="settings-lead">Bring a playlist from a file, ListenBrainz or Last.fm. Each song is matched to the catalog; check the matches, then download them with your Settings.</p>
+                <form id="importForm" class="settings-grid">
+                    <div class="settings-row">
+                        <label for="importKind">From</label>
+                        <select id="importKind" class="download-select">
+                            <option value="file">A CSV or M3U/M3U8 file</option>
+                            <option value="listenbrainz_playlist">ListenBrainz playlist link</option>
+                            <option value="listenbrainz_loved">ListenBrainz loved songs</option>
+                            <option value="listenbrainz_top">ListenBrainz top songs</option>
+                            <option value="lastfm_loved">Last.fm loved songs</option>
+                            <option value="lastfm_top">Last.fm top songs</option>
+                        </select>
+                        <p id="importHint" class="settings-hint">CSV exports from Exportify, TuneMyMusic or a spreadsheet (columns like Track Name and Artist), or playlist files from a music player.</p>
+                    </div>
+                    <div class="settings-row" id="importFileRow">
+                        <label for="importFile">File</label>
+                        <input type="file" id="importFile" accept=".csv,.tsv,.txt,.m3u,.m3u8,text/csv,audio/x-mpegurl">
+                    </div>
+                    <div class="settings-row hidden" id="importValueRow">
+                        <label for="importValue" id="importValueLabel">User name</label>
+                        <input type="text" id="importValue" class="text-input" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row">
+                        <button type="submit" id="importBtn" class="btn btn-primary">Find songs</button>
+                    </div>
+                </form>
+                <div id="importStatus" class="import-status hidden" role="status" aria-live="polite"></div>
+                <div id="importResults" class="import-results hidden">
+                    <div class="import-results-head">
+                        <h3 id="importName"></h3>
+                        <label class="checkbox-label"><input type="checkbox" id="importSelectAll" checked> All matched</label>
+                    </div>
+                    <ul id="importList" class="import-list"></ul>
+                    <button type="button" id="importDownloadBtn" class="btn btn-primary">Download</button>
+                </div>
+            </div>
         </div>
 
         <div id="panelSettings" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabSettings">
@@ -234,6 +276,7 @@
     <script src="{{ url_for('static', path='js/reverse.js') }}"></script>
     <script src="{{ url_for('static', path='js/downloads.js') }}"></script>
     <script src="{{ url_for('static', path='js/collections.js') }}"></script>
+    <script src="{{ url_for('static', path='js/import.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>
 </body>
 </html>
