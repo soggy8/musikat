@@ -51,6 +51,40 @@ function errorDetail(body, fallback) {
     return fallback;
 }
 
+// Short notices in a corner (queued, downloaded, failed) that disappear on their own.
+// type: 'info' | 'success' | 'error'. Returns a function that dismisses it.
+function showToast(message, type = 'info', durationMs = 4500) {
+    let container = document.getElementById('toastContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'toastContainer';
+        container.className = 'toast-container';
+        container.setAttribute('aria-live', 'polite');
+        document.body.appendChild(container);
+    }
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = `<span class="toast-message">${escapeHtml(message)}</span>`;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.textContent = '×';
+    toast.appendChild(close);
+    container.appendChild(toast);
+
+    let removed = false;
+    const dismiss = () => {
+        if (removed) return;
+        removed = true;
+        toast.classList.add('toast-out');
+        setTimeout(() => toast.remove(), 200);
+    };
+    close.addEventListener('click', dismiss);
+    if (durationMs > 0) setTimeout(dismiss, durationMs);
+    return dismiss;
+}
+
 // Only http(s) URLs may go into src/href (blocks javascript: and similar).
 function safeUrl(url, fallback = '') {
     const u = String(url || '');
@@ -79,6 +113,8 @@ const results = document.getElementById('results');
 const tracksList = document.getElementById('tracksList');
 
 const albumsList = document.getElementById('albumsList');
+
+const artistsList = document.getElementById('artistsList');
 
 const downloadStatus = document.getElementById('downloadStatus');
 

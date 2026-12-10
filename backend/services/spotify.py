@@ -156,24 +156,76 @@ class SpotifyService:
             print(f"Error fetching track details: {e}")
             return None
 
+    @staticmethod
+    def _album_from_api(item: dict) -> Optional[Dict]:
+        if not item or not item.get("id"):
+            return None
+        images = item.get("images") or []
+        artists = item.get("artists") or []
+        return {
+            "id": item["id"],
+            "name": item.get("name", "Unknown"),
+            "artist": ", ".join([artist["name"] for artist in artists]),
+            "artists": [artist["name"] for artist in artists],
+            "release_date": item.get("release_date", ""),
+            "total_tracks": item.get("total_tracks", 0),
+            "album_art": images[0]["url"] if images else None,
+            "external_url": (item.get("external_urls") or {}).get("spotify", ""),
+        }
+
+    @staticmethod
+    def _artist_from_api(item: dict) -> Optional[Dict]:
+        if not item or not item.get("id"):
+            return None
+        images = item.get("images") or []
+        return {
+            "id": item["id"],
+            "name": item.get("name", "Unknown"),
+            "artist_art": images[0]["url"] if images else None,
+            "total_albums": 0,
+            "external_url": (item.get("external_urls") or {}).get("spotify", ""),
+        }
+
     def search_albums(self, query: str, limit: int = 20) -> List[Dict]:
         """Search for albums on Spotify"""
         try:
-            albums = []
-            for item in self._search_items(query, 'album', limit):
-                albums.append({
-                    "id": item["id"],
-                    "name": item["name"],
-                    "artist": ", ".join([artist["name"] for artist in item["artists"]]),
-                    "artists": [artist["name"] for artist in item["artists"]],
-                    "release_date": item.get("release_date", ""),
-                    "total_tracks": item.get("total_tracks", 0),
-                    "album_art": item["images"][0]["url"] if item["images"] else None,
-                    "external_url": item["external_urls"]["spotify"],
-                })
-            return albums
+            albums = [self._album_from_api(item) for item in self._search_items(query, 'album', limit)]
+            return [a for a in albums if a]
         except NotFound:  # Spotify answers a malformed query with 400
             return []
+
+    def search_artists(self, query: str, limit: int = 20) -> List[Dict]:
+        try:
+            artists = [self._artist_from_api(item) for item in self._search_items(query, 'artist', limit)]
+            return [a for a in artists if a]
+        except NotFound:
+            return []
+
+    def get_artist_details(self, artist_id: str) -> Optional[Dict]:
+        """Artist with its albums and singles (up to 200)."""
+        try:
+            out = self._artist_from_api(self._call(self.client.artist, artist_id))
+        except NotFound:
+            return None
+        if not out:
+            return None
+        albums: List[Dict] = []
+        kwargs = {"country": config.SPOTIFY_MARKET} if config.SPOTIFY_MARKET else {}
+        offset = 0
+        try:
+            while offset < 200:
+                page = self._call(self.client.artist_albums, artist_id, album_type="album,single",
+                                  limit=SEARCH_PAGE_SIZE, offset=offset, **kwargs)
+                items = page.get("items") or []
+                albums.extend(a for a in (self._album_from_api(i) for i in items) if a)
+                if not page.get("next") or not items:
+                    break
+                offset += len(items)
+        except Exception as e:  # still show the artist
+            print(f"Error fetching artist albums: {e}")
+        out["albums"] = albums
+        out["total_albums"] = len(albums)
+        return out
 
     def get_album_details(self, album_id: str) -> Optional[Dict]:
         try:

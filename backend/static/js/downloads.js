@@ -101,8 +101,10 @@ async function downloadTrack(track, selectedVideoId = null) {
         if (!response.ok) {
             pendingRetryByTrackId.delete(trackId);
             const error = await response.json().catch(() => ({}));
-            const msg = errorDetail(error, 'Download failed');
-            throw new Error(msg);
+            const e = new Error(errorDetail(error, 'Download failed'));
+            // 409 is also "already downloading"; only the library case marks the track
+            e.alreadyInLibrary = response.status === 409 && /in your library/i.test(e.message);
+            throw e;
         }
         
         // Poll for status updates
@@ -113,7 +115,12 @@ async function downloadTrack(track, selectedVideoId = null) {
         updateDownloadButton(trackId, false);
         activeDownloads.delete(trackId);
         removeStatusItem(trackId);  // never started, so it must not sit in the queue as "queued"
-        showError(err.message || String(err));
+        if (err.alreadyInLibrary) {
+            updateTrackToDownloaded(trackId);
+            showToast(err.message, 'info');
+        } else {
+            showError(err.message || String(err));
+        }
     }
 }
 
@@ -299,6 +306,7 @@ function pollDownloadStatus(trackId, track) {
         attachRetryButton(trackId, track);
         updateDownloadButton(trackId, false);
         activeDownloads.delete(trackId);
+        showToast(`${track.name || 'Track'}: ${msg}`, 'error', 6000);
     };
 
     const tick = async () => {
@@ -333,6 +341,15 @@ function pollDownloadStatus(trackId, track) {
                     pendingRetryByTrackId.delete(trackId);
                     // The server flags a match it is unsure about; keep that visible
                     const uncertain = /uncertain match/i.test(status.message || '');
+                    if (!status.download_url) {
+                        // Keep the album's "x/y in library" marks in step
+                        if (track.album_id) refreshAlbumLibraryStatus(track.album_id);
+                        if (currentAlbum && currentAlbum.type === 'album' && String(currentAlbum.id) === String(track.album_id)) {
+                            refreshAlbumModalLibrary(currentAlbum);
+                        }
+                    }
+                    showToast(status.stage === 'skipped' ? `Already in library: ${track.name || 'track'}`
+                        : `Downloaded: ${track.name || 'track'}`, 'success');
                     if (status.download_url) {
                         const ok = await fetchLocalTrackFileOnce(trackId, status.download_url, status.file_path);
                         if (ok) {
@@ -355,6 +372,7 @@ function pollDownloadStatus(trackId, track) {
                     attachRetryButton(trackId, track);
                     activeDownloads.delete(trackId);
                     finishPoll();
+                    showToast(`Failed: ${track.name || 'track'} — ${status.message || 'error'}`, 'error', 6000);
                 }
                 return;
             }
@@ -478,40 +496,82 @@ function removeStatusItem(trackId) {
     }
 }
 
+// Download buttons for a track (search results and the album window)
 function updateDownloadButton(trackId, downloading) {
-    const button = document.getElementById(`download-${trackId}`);
-    if (button) {
+    document.querySelectorAll(`[data-download-track="${CSS.escape(String(trackId))}"]`).forEach((button) => {
         button.disabled = downloading;
-        button.textContent = downloading ? 'Downloading...' : 'Download';
-    }
+        button.setAttribute('aria-busy', downloading ? 'true' : 'false');
+    });
 }
 
 function updateTrackToDownloaded(trackId) {
-    const button = document.getElementById(`download-${trackId}`);
-    if (button) {
-        const trackCard = button.closest('.track-card');
-        if (trackCard) {
-            const actionsDiv = trackCard.querySelector('.track-actions');
-            if (actionsDiv) {
-                actionsDiv.innerHTML = '<span class="downloaded-badge">✓ Downloaded</span>';
-            }
+    const id = CSS.escape(String(trackId));
+    const card = document.querySelector(`.track-card[data-track-id="${id}"]`);
+    if (card) {
+        card.classList.add('is-owned');
+        const art = card.querySelector('.media-art');
+        if (art && !art.querySelector('.art-check')) {
+            art.insertAdjacentHTML('beforeend', `<span class="art-check">${ICON_CHECK}</span>`);
         }
+        const actions = card.querySelector('.track-actions');
+        if (actions) actions.innerHTML = IN_LIBRARY_MARK;
+    }
+    const row = document.querySelector(`.album-track[data-track-id="${id}"]`);
+    if (row) {
+        row.classList.add('is-owned');
+        const actions = row.querySelector('.album-track-actions');
+        if (actions) actions.innerHTML = `<span class="in-library-mark" title="In library">${ICON_CHECK}</span>`;
     }
 }
 
+// The queue can be folded into a round button in the corner
+const QUEUE_MINIMIZED_STORAGE = 'musikat_queue_minimized';
+
+let queueMinimized = loadSetting(QUEUE_MINIMIZED_STORAGE) === '1';
+
 function showDownloadStatus() {
-    downloadStatus.classList.remove('hidden');
+    const fab = document.getElementById('queueFab');
+    downloadStatus.classList.toggle('hidden', queueMinimized);
+    fab?.classList.toggle('hidden', !queueMinimized);
     updateQueueCount();
 }
 
 function hideDownloadStatus() {
     downloadStatus.classList.add('hidden');
+    document.getElementById('queueFab')?.classList.add('hidden');
+}
+
+function setQueueMinimized(minimized) {
+    queueMinimized = minimized;
+    saveSetting(QUEUE_MINIMIZED_STORAGE, minimized ? '1' : '0');
+    showDownloadStatus();
+}
+
+function clearFinishedQueueItems() {
+    statusContent.querySelectorAll('.status-completed, .status-error').forEach((item) => {
+        const id = item.id.replace(/^status-/, '');
+        pendingRetryByTrackId.delete(id);
+        activeDownloads.delete(id);
+        item.remove();
+    });
+    if (statusContent.children.length === 0) hideDownloadStatus();
+    updateQueueCount();
 }
 
 function updateQueueCount() {
+    const activeTracks = Array.from(activeDownloads.values()).filter(s => s.status !== 'completed' && s.status !== 'error').length;
+    const activeCount = activeTracks + albumPollActive.size;
     const queueCount = document.getElementById('queueCount');
     if (queueCount) {
-        const activeCount = Array.from(activeDownloads.values()).filter(s => s.status !== 'completed' && s.status !== 'error').length;
         queueCount.textContent = activeCount > 0 ? `(${activeCount} active)` : '';
+    }
+
+    // Round button badge: active count, or the number of failures once nothing is running
+    const badge = document.getElementById('queueFabBadge');
+    if (badge) {
+        const errorCount = statusContent.querySelectorAll('.status-error').length;
+        badge.classList.toggle('hidden', activeCount === 0 && errorCount === 0);
+        badge.textContent = String(activeCount || errorCount);
+        badge.classList.toggle('queue-fab-badge--error', errorCount > 0 && activeCount === 0);
     }
 }

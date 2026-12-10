@@ -11,31 +11,112 @@ document.addEventListener('error', (e) => {
 
 setupMainTabs();
 
-// Event listeners
-searchBtn.addEventListener('click', handleSearch);
+// Search box: live search while typing, arrow keys move through the results
+searchBtn.addEventListener('click', () => {
+    resetKbdNav();
+    handleSearch();
+});
 
-searchInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') {
-        handleSearch();
+searchInput.addEventListener('input', scheduleLiveSearch);
+
+searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveKbdSelection(1);
+    } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveKbdSelection(-1);
+    } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!activateKbdSelection()) handleSearch();
+    } else if (e.key === 'Escape') {
+        resetKbdNav();
     }
 });
 
-// Search type toggle
-document.getElementById('searchTracks')?.addEventListener('click', () => {
-    searchType = 'tracks';
-    document.getElementById('searchTracks').classList.add('active');
-    document.getElementById('searchAlbums').classList.remove('active');
-    // Re-search if there's a query
-    if (searchInput.value.trim()) handleSearch();
+searchInput.addEventListener('focus', renderRecentSearches);
+
+searchInput.addEventListener('blur', () => {
+    // Delay so a click on a recent search still lands before the row hides
+    setTimeout(() => document.getElementById('recentSearches')?.classList.add('hidden'), 150);
 });
 
-document.getElementById('searchAlbums')?.addEventListener('click', () => {
-    searchType = 'albums';
-    document.getElementById('searchAlbums').classList.add('active');
-    document.getElementById('searchTracks').classList.remove('active');
-    // Re-search if there's a query
-    if (searchInput.value.trim()) handleSearch();
+document.getElementById('recentSearches')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-recent]');
+    if (chip) {
+        searchInput.value = chip.getAttribute('data-recent');
+        document.getElementById('recentSearches').classList.add('hidden');
+        handleSearch();
+    } else if (e.target.closest('.recent-clear')) {
+        clearRecentSearches();
+    }
 });
+
+document.getElementById('searchTypeToggle')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-search-type]');
+    if (btn) setSearchType(btn.getAttribute('data-search-type'));
+});
+
+// Result lists (cards are re-rendered, so listen on the lists)
+tracksList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-download-track]');
+    if (!btn || btn.disabled) return;
+    const id = btn.getAttribute('data-download-track');
+    const track = lastSearchTracks.find((t) => String(t.id) === id);
+    if (track) downloadTrack(track);
+});
+
+albumsList.addEventListener('click', (e) => {
+    const dl = e.target.closest('[data-download-album]');
+    if (dl) {
+        e.stopPropagation();
+        if (!dl.disabled) {
+            const id = dl.getAttribute('data-download-album');
+            const album = lastSearchAlbums.find((a) => String(a.id) === id) || { id };
+            startAlbumDownload({ ...album, type: 'album' });
+        }
+        return;
+    }
+    const card = e.target.closest('[data-album-id]');
+    if (card) showAlbumDetails(card.getAttribute('data-album-id'));
+});
+
+artistsList?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-artist-id]');
+    if (card) showArtistAlbums(card.getAttribute('data-artist-id'));
+});
+
+// Enter/Space on a focused album or artist card opens it
+for (const list of [albumsList, artistsList]) {
+    list?.addEventListener('keydown', (e) => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || e.target.closest('button')) return;
+        const card = e.target.closest('[data-album-id], [data-artist-id]');
+        if (!card) return;
+        e.preventDefault();
+        if (card.dataset.albumId) showAlbumDetails(card.dataset.albumId);
+        else showArtistAlbums(card.dataset.artistId);
+    });
+}
+
+document.getElementById('albumTracksList')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-download-track]');
+    if (!btn || btn.disabled || !currentAlbum) return;
+    const id = btn.getAttribute('data-download-track');
+    const track = (currentAlbum.tracks || []).find((t) => String(t.id) === id);
+    if (!track) return;
+    track.provider = currentAlbum.provider;
+    if (currentAlbum.type === 'album' && !track.album_id) track.album_id = currentAlbum.id;
+    downloadTrack(track);
+});
+
+// Download queue: fold into a round button, clear finished items
+document.getElementById('queueFab')?.addEventListener('click', () => setQueueMinimized(false));
+
+document.getElementById('queueMinimize')?.addEventListener('click', () => setQueueMinimized(true));
+
+document.getElementById('queueClearDone')?.addEventListener('click', clearFinishedQueueItems);
+
+document.getElementById('rescanLibraryBtn')?.addEventListener('click', rescanLibrary);
 
 // Modal event listeners
 document.getElementById('modalClose')?.addEventListener('click', hideCandidateModal);

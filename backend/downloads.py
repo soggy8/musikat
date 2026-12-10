@@ -20,8 +20,9 @@ from fastapi import HTTPException
 import config
 from services.errors import CatalogUnavailable
 from services.clients import metadata_service, metadata_service_for, navidrome_service, youtube_service
+from utils import library_index
 from utils.file_handler import get_download_path, sanitize_filename
-from utils.job_store import get_job, record_completed_download, upsert_job
+from utils.job_store import get_batch_aggregate, get_job, has_completed_download, record_completed_download, upsert_job
 from validation import (
     DEFAULT_FORMAT,
     clamp_download_retries,
@@ -122,6 +123,11 @@ def copy_into_library(src: str, track_info: dict, library_root: Optional[str]) -
             raise
     os.remove(src)
     _remove_empty_dir(os.path.dirname(src))
+    # Index it right away so duplicate checks see it before the next scan
+    try:
+        library_index.upsert_file(str(target))
+    except Exception as e:
+        print(f"Library index upsert failed (non-fatal): {e}")
     return target
 
 
@@ -137,6 +143,44 @@ def job_temp_dir(job_id: str) -> str:
     return path
 
 
+# Why a track is not queued again (get_duplicate_download_reason)
+IN_PROGRESS = "A download is already in progress for this track."
+IN_LIBRARY = "This track is already in your library."
+
+
+def track_in_library(
+    track_id: str,
+    track_info: dict,
+    provider: str,
+    location: str,
+    navidrome_library: Optional[str],
+    output_format: str,
+) -> bool:
+    """True if the track is already in the library: by the fingerprint index (any
+    naming scheme or format), the download history, or the expected file path."""
+    if location != "navidrome":
+        # Browser downloads are saved on the user's computer; the server can't see them
+        return False
+    try:
+        if library_index.find_track(
+            artist=track_info.get("artist"),
+            title=track_info.get("name"),
+            album=track_info.get("album"),
+            location=location,
+            navidrome_library=navidrome_library,
+        ):
+            return True
+    except Exception as e:
+        print(f"Library index lookup failed (non-fatal): {e}")
+    if navidrome_library:
+        roots = [resolve_navidrome_library_path_optional(navidrome_library)]
+    else:
+        if has_completed_download(track_id, provider):
+            return True
+        roots = config.NAVIDROME_MUSIC_PATHS_LIST
+    return any(navidrome_service.track_file_exists(track_info, output_format, root) for root in roots)
+
+
 def get_duplicate_download_reason(
     track_id: str,
     provider: str,
@@ -148,7 +192,7 @@ def get_duplicate_download_reason(
     """None if download is allowed; otherwise a short message for HTTP 409."""
     job = get_job(track_id)
     if job and job.get("status") in ("queued", "processing"):
-        return "A download is already in progress for this track."
+        return IN_PROGRESS
 
     if track_info is None:
         svc = metadata_service_for(provider)
@@ -158,8 +202,22 @@ def get_duplicate_download_reason(
     if not track_info:
         return None
 
+    # Fuzzy fingerprint index: catches different naming schemes and formats
+    if location == "navidrome":
+        try:
+            if library_index.find_track(
+                artist=track_info.get("artist"),
+                title=track_info.get("name"),
+                album=track_info.get("album"),
+                location=location,
+                navidrome_library=navidrome_library_path,
+            ):
+                return IN_LIBRARY
+        except Exception as e:
+            print(f"Library index dedup check failed (non-fatal): {e}")
+
     if physical_track_file_exists(track_info, location, output_format, navidrome_library_path):
-        return "This track is already in your library."
+        return IN_LIBRARY
 
     return None
 
@@ -372,37 +430,40 @@ def reverse_download_and_process(
         _fail(job_id, f"Error: {e}")
 
 
-def queue_track_batch(
+def plan_track_batch(
     batch_id: str,
     title: str,
     artist: str,
     tracks: List[Dict],
     provider: str,
-    location: Optional[str],
-    output_format: Optional[str],
+    location: str,
+    output_format: str,
     quality: Optional[str],
-    max_retries: Optional[int],
-    navidrome_library: Optional[str],
+    max_retries: int,
+    navidrome_path: Optional[str],
     kind: str = "album",
     album_artist: Optional[str] = None,
 ) -> Dict:
-    """Queue every track of an album or playlist that is not downloaded yet.
+    """Queue every track of an album or playlist that is not downloaded yet; never raises.
 
+    Returns {queued, skipped_library, skipped_inflight, already_running}. If the batch's
+    tracks are still downloading from an earlier request, returns already_running=True
+    without queueing again, so callers can re-attach to the running jobs.
     batch_id groups the track jobs (album_id column) so their progress can be summed.
     """
-    location = location if location in ["local", "navidrome"] else "local"
-    location_msg = "local downloads folder" if location == "local" else "Navidrome server"
-    output_format = resolve_format(output_format)
-    quality = resolve_quality(quality)
-    navidrome_path: Optional[str] = None
-    if location == "navidrome":
-        navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
+    batch_job_id = f"{kind}:{batch_id}"
+    previous = get_job(batch_job_id)
+    previous_ids = ((previous or {}).get("payload") or {}).get("track_ids")
+    if previous_ids:
+        agg = get_batch_aggregate(previous_ids)
+        if agg.get("status") == "downloading":
+            inflight = agg["total_tracks"] - agg["completed_tracks"] - agg["failed_tracks"]
+            return {"queued": [], "skipped_library": 0, "skipped_inflight": max(inflight, 0),
+                    "already_running": True}
 
-    if not tracks:
-        raise HTTPException(status_code=400, detail=f"This {kind} has no tracks that can be downloaded.")
-
-    to_queue = []
+    to_queue: List[Dict] = []
     seen = set()
+    skipped_library = skipped_inflight = 0
     for track in tracks:
         if track["id"] in seen:  # playlists can list the same song twice
             continue
@@ -411,41 +472,33 @@ def queue_track_batch(
         # playlist would take minutes and hit Deezer's rate limit). The worker checks
         # again with full details, e.g. the album artist of a playlist track.
         listed = {**track, "album_artist": album_artist} if album_artist else track
-        if (
-            get_duplicate_download_reason(
-                track["id"],
-                provider,
-                location,
-                output_format,
-                track_info=listed,
-                navidrome_library_path=navidrome_path,
-            )
-            is None
-        ):
-            to_queue.append(track)
-
-    if not to_queue:
-        raise HTTPException(
-            status_code=400,
-            detail=f"All tracks in this {kind} are already downloaded or still downloading.",
+        reason = get_duplicate_download_reason(
+            track["id"], provider, location, output_format,
+            track_info=listed, navidrome_library_path=navidrome_path,
         )
+        if reason is None:
+            to_queue.append(track)
+        elif reason == IN_PROGRESS:
+            skipped_inflight += 1
+        else:
+            skipped_library += 1
 
-    upsert_job(
-        f"{kind}:{batch_id}",
-        status="queued",
-        message=f"{kind.capitalize()} '{title}' queued",
-        stage="queued",
-        progress=0,
-        album_id=batch_id,
-        payload={
-            "album_id": batch_id,
-            "album_name": title,
-            "artist": artist,
-            "track_ids": [t["id"] for t in to_queue],
-            "total_tracks": len(to_queue),
-        },
-    )
-
+    if to_queue:
+        upsert_job(
+            batch_job_id,
+            status="queued",
+            message=f"{kind.capitalize()} '{title}' queued",
+            stage="queued",
+            progress=0,
+            album_id=batch_id,
+            payload={
+                "album_id": batch_id,
+                "album_name": title,
+                "artist": artist,
+                "track_ids": [t["id"] for t in to_queue],
+                "total_tracks": len(to_queue),
+            },
+        )
     for track in to_queue:
         upsert_job(
             track["id"],
@@ -464,17 +517,78 @@ def queue_track_batch(
             output_format,
             quality,
             provider,
-            clamp_download_retries(max_retries),
+            max_retries,
             navidrome_path,
         )
+    return {"queued": to_queue, "skipped_library": skipped_library,
+            "skipped_inflight": skipped_inflight, "already_running": False}
 
-    skipped = len(seen) - len(to_queue)
+
+def skip_summary(skipped_library: int, skipped_inflight: int) -> str:
+    parts = []
+    if skipped_library:
+        parts.append(f"{skipped_library} already in library")
+    if skipped_inflight:
+        parts.append(f"{skipped_inflight} still downloading")
+    return ", ".join(parts)
+
+
+def queue_track_batch(
+    batch_id: str,
+    title: str,
+    artist: str,
+    tracks: List[Dict],
+    provider: str,
+    location: Optional[str],
+    output_format: Optional[str],
+    quality: Optional[str],
+    max_retries: Optional[int],
+    navidrome_library: Optional[str],
+    kind: str = "album",
+    album_artist: Optional[str] = None,
+) -> Dict:
+    """Queue an album or playlist for an API request (HTTP 400 when nothing is left to queue)."""
+    location = location if location in ["local", "navidrome"] else "local"
+    location_msg = "local downloads folder" if location == "local" else "Navidrome server"
+    output_format = resolve_format(output_format)
+    quality = resolve_quality(quality)
+    navidrome_path: Optional[str] = None
+    if location == "navidrome":
+        navidrome_path = resolve_navidrome_library_path_optional(navidrome_library)
+
+    if not tracks:
+        raise HTTPException(status_code=400, detail=f"This {kind} has no tracks that can be downloaded.")
+
+    result = plan_track_batch(
+        batch_id, title, artist, tracks, provider, location, output_format, quality,
+        clamp_download_retries(max_retries), navidrome_path, kind=kind, album_artist=album_artist,
+    )
+    if result["already_running"]:
+        return {
+            "status": "already_running",
+            "message": f"'{title}' is already downloading; showing its progress",
+            "total_tracks": result["skipped_inflight"],
+            "skipped_tracks": 0,
+            "queued_track_ids": [],
+            "already_running": True,
+        }
+    to_queue = result["queued"]
+    skipped = skip_summary(result["skipped_library"], result["skipped_inflight"])
+    if not to_queue:
+        if result["skipped_inflight"] and not result["skipped_library"]:
+            detail = f"All tracks in this {kind} are still downloading."
+        elif result["skipped_inflight"]:
+            detail = f"Nothing new to download: {skipped}."
+        else:
+            detail = f"All tracks in this {kind} are already in your library."
+        raise HTTPException(status_code=400, detail=detail)
+
     return {
         "status": "queued",
         "message": f"Queued {len(to_queue)} track(s) from '{title}' to {location_msg}"
-        + (f" ({skipped} skipped — already in library)" if skipped else ""),
+        + (f" ({skipped} skipped)" if skipped else ""),
         "total_tracks": len(to_queue),
-        "skipped_tracks": skipped,
+        "skipped_tracks": result["skipped_library"] + result["skipped_inflight"],
         "queued_track_ids": [t["id"] for t in to_queue],
     }
 

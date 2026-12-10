@@ -80,5 +80,30 @@ class PlaylistDownloadRequest(BaseModel):
     navidrome_library: Optional[str] = None
 
 
+class ArtistDownloadRequest(BaseModel):
+    artist_id: str
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    format: Optional[str] = None
+    quality: Optional[str] = None
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    max_retries: Optional[int] = 0
+    navidrome_library: Optional[str] = None
+
+
+class TrackExistsItem(BaseModel):
+    """Track metadata the client already has from search, so the server needn't fetch it again."""
+    id: str
+    name: Optional[str] = None
+    artist: Optional[str] = None
+    album: Optional[str] = None
+
+
+class TracksExistsRequest(BaseModel):
+    tracks: List[TrackExistsItem] = Field(..., max_length=100)
+    location: Optional[str] = "local"  # 'local' or 'navidrome'
+    provider: Optional[str] = None  # "deezer" | "spotify"
+    navidrome_library: Optional[str] = None
+
+
 class LinkResolveRequest(BaseModel):
     url: str

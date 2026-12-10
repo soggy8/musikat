@@ -90,7 +90,10 @@ async function loadDownloadLocations() {
 
     if (!sel.dataset.persist) {
         sel.dataset.persist = '1';
-        sel.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.location, sel.value));
+        sel.addEventListener('change', () => {
+            saveSetting(SETTINGS_STORAGE.location, sel.value);
+            refreshLibraryIndicatorsForCurrentView();
+        });
     }
 
     const applyLocalFallback = () => {
@@ -278,8 +281,43 @@ function setupMainTabs() {
         tabSearch.setAttribute('aria-selected', 'false');
         tabSettings.setAttribute('aria-selected', 'true');
         loadDownloadLocations();
+        refreshLibraryIndexStats();
     }
 
     tabSearch.addEventListener('click', showSearch);
     tabSettings.addEventListener('click', showSettings);
+}
+
+// ============ LIBRARY INDEX ============
+
+async function refreshLibraryIndexStats() {
+    const el = document.getElementById('libraryIndexStats');
+    if (!el) return;
+    try {
+        const r = await fetch(resolveAppUrl('api/library/index-stats'));
+        if (!r.ok) return;
+        const s = await r.json();
+        const when = s.last_scan_ms ? new Date(s.last_scan_ms).toLocaleString() : 'not yet';
+        el.textContent = `${s.total} files indexed • last scan ${when}`;
+    } catch {
+        // keep the hint text
+    }
+}
+
+async function rescanLibrary() {
+    const btn = document.getElementById('rescanLibraryBtn');
+    if (btn) btn.disabled = true;
+    try {
+        const r = await fetch(resolveAppUrl('api/library/reindex'), { method: 'POST' });
+        if (!r.ok) throw new Error('Rescan failed to start');
+        showToast('Library rescan started…', 'info');
+        setTimeout(async () => {
+            await refreshLibraryIndexStats();
+            refreshLibraryIndicatorsForCurrentView();
+            if (btn) btn.disabled = false;
+        }, 4000);
+    } catch (err) {
+        showToast(err.message || 'Rescan failed', 'error');
+        if (btn) btn.disabled = false;
+    }
 }

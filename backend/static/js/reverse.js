@@ -7,11 +7,12 @@ let reverseState = {
     manualMetadata: null,
 };
 
-async function reverseLookupYouTube(url) {
+async function reverseLookupYouTube(url, signal) {
     const response = await fetch(resolveAppUrl('api/reverse/youtube'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, provider: getMetadataProvider() })
+        body: JSON.stringify({ url, provider: getMetadataProvider() }),
+        signal,
     });
 
     if (!response.ok) {

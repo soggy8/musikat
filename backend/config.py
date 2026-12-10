@@ -94,6 +94,9 @@ NAVIDROME_SYNC_INTERVAL_HOURS = _number("NAVIDROME_SYNC_INTERVAL_HOURS", "4", fl
 NAVIDROME_SYNC_INITIAL_DELAY_SEC = _number("NAVIDROME_SYNC_INITIAL_DELAY_SEC", "120")
 NAVIDROME_SYNC_API_DELAY_SEC = _number("NAVIDROME_SYNC_API_DELAY_SEC", "0.12", float)
 
+# Library fingerprint index (fast fuzzy duplicate detection; no API calls)
+LIBRARY_INDEX_REFRESH_MINUTES = _number("LIBRARY_INDEX_REFRESH_MINUTES", "10", float)
+
 # Download Configuration
 # Staging folder for downloads in progress and browser downloads, plus jobs.db
 DOWNLOAD_DIR = _path(os.getenv("DOWNLOAD_DIR") or "downloads")

@@ -90,6 +90,7 @@ def _get_album(album_id: str) -> dict:
 def clear_cache() -> None:
     with _album_cache_lock:
         _album_cache.clear()
+        _tracks_cache.clear()
 
 
 def _track_from_api(t: dict) -> Dict:
@@ -117,8 +118,53 @@ def _track_from_api(t: dict) -> Dict:
     }
 
 
+def _album_from_api(a: dict, artist_fallback: Optional[str] = None) -> Dict:
+    artist = a.get("artist") or {}
+    artist_name = artist.get("name") or artist_fallback or "Unknown"
+    artists = [artist_name] if artist_name != "Unknown" else []
+    cover = a.get("cover_xl") or a.get("cover_big") or a.get("cover_medium")
+    return {
+        "id": str(a.get("id", "")),
+        "name": a.get("title", "Unknown"),
+        "artist": artist_name,
+        "artists": artists,
+        "release_date": (a.get("release_date") or "")[:10],
+        "total_tracks": int(a.get("nb_tracks") or 0),
+        "album_art": cover,
+        "external_url": a.get("link", ""),
+    }
+
+
+def _artist_from_api(a: dict) -> Dict:
+    picture = a.get("picture_xl") or a.get("picture_big") or a.get("picture_medium")
+    return {
+        "id": str(a.get("id", "")),
+        "name": a.get("name", "Unknown"),
+        "artist_art": picture,
+        "total_albums": int(a.get("nb_album") or 0),
+        "external_url": a.get("link", ""),
+    }
+
+
+_tracks_cache: Dict[str, tuple] = {}
+
+
 def _get_album_tracks(album_id: str) -> List[Dict]:
-    """All tracks of an album, following Deezer's pagination."""
+    """All tracks of an album, following Deezer's pagination (cached like albums)."""
+    now = time.monotonic()
+    with _album_cache_lock:
+        hit = _tracks_cache.get(album_id)
+        if hit and now - hit[0] < _ALBUM_TTL_SEC:
+            return [dict(t) for t in hit[1]]
+    tracks = _fetch_album_tracks(album_id)
+    with _album_cache_lock:
+        if len(_tracks_cache) > 1000:
+            _tracks_cache.clear()
+        _tracks_cache[album_id] = (now, tracks)
+    return [dict(t) for t in tracks]
+
+
+def _fetch_album_tracks(album_id: str) -> List[Dict]:
     tracks: List[Dict] = []
     data = _get(f"/album/{album_id}/tracks", {"limit": 100})
     while True:
@@ -184,23 +230,25 @@ class DeezerService:
         return out
 
     def search_albums(self, query: str, limit: int = 20) -> List[Dict]:
-        items = _search("/search/album", query, limit)
-        albums = []
-        for a in items:
-            artist = a.get("artist") or {}
-            artists = [artist["name"]] if artist.get("name") else []
-            cover = a.get("cover_xl") or a.get("cover_big") or a.get("cover_medium")
-            albums.append({
-                "id": str(a.get("id", "")),
-                "name": a.get("title", "Unknown"),
-                "artist": artist.get("name", "Unknown"),
-                "artists": artists,
-                "release_date": (a.get("release_date") or "")[:10],
-                "total_tracks": int(a.get("nb_tracks") or 0),
-                "album_art": cover,
-                "external_url": a.get("link", ""),
-            })
-        return albums
+        return [_album_from_api(a) for a in _search("/search/album", query, limit)]
+
+    def search_artists(self, query: str, limit: int = 20) -> List[Dict]:
+        return [_artist_from_api(a) for a in _search("/search/artist", query, limit)]
+
+    def get_artist_details(self, artist_id: str) -> Optional[Dict]:
+        try:
+            artist = _get(f"/artist/{artist_id}")
+        except NotFound:
+            return None
+        if not artist or not artist.get("id"):
+            return None
+        name = artist.get("name", "Unknown")
+        albums = [_album_from_api(a, artist_fallback=name) for a in _get_all_pages(f"/artist/{artist_id}/albums", cap=200)]
+        out = _artist_from_api(artist)
+        out["albums"] = albums
+        if not out["total_albums"]:
+            out["total_albums"] = len(albums)
+        return out
 
     def get_album_details(self, album_id: str) -> Optional[Dict]:
         try:

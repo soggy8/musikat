@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import quote, unquote
@@ -23,7 +24,10 @@ import config  # noqa: E402
 from downloads import (  # noqa: E402
     download_and_process,
     get_duplicate_download_reason,
+    plan_track_batch,
     queue_track_batch,
+    skip_summary,
+    track_in_library,
     remove_stale_temp_files,
     reverse_download_and_process,
     schedule_temp_cleanup,
@@ -31,6 +35,7 @@ from downloads import (  # noqa: E402
 )
 from models import (  # noqa: E402
     AlbumDownloadRequest,
+    ArtistDownloadRequest,
     DownloadRequest,
     LinkResolveRequest,
     PlaylistDownloadRequest,
@@ -38,6 +43,7 @@ from models import (  # noqa: E402
     ReverseLookupRequest,
     SearchRequest,
     TrackResponse,
+    TracksExistsRequest,
 )
 from services.errors import CatalogUnavailable  # noqa: E402
 from services.clients import (  # noqa: E402
@@ -56,6 +62,7 @@ from utils.job_store import (  # noqa: E402
     reset_stale_inflight_jobs,
     upsert_job,
 )
+from utils import library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
 from validation import (  # noqa: E402
     DEFAULT_FORMAT,
@@ -109,6 +116,8 @@ templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 
 
 start_navidrome_library_sync_background(deezer_service, spotify_service)
+library_index.init_library_index_db()
+library_index.start_library_index_background()
 
 
 @app.exception_handler(CatalogUnavailable)
@@ -165,7 +174,9 @@ async def add_root_path(request: Request, call_next):
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
     """Serve the frontend index.html"""
-    return templates.TemplateResponse(request, "index.html")
+    response = templates.TemplateResponse(request, "index.html")
+    response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
 
 
 @app.get("/api/metadata/providers")
@@ -195,6 +206,29 @@ def search_tracks(request: SearchRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}") from e
+
+
+@app.post("/api/search/artists")
+def search_artists(request: SearchRequest):
+    """Search for artists."""
+    provider = resolve_metadata_provider(request.provider)
+    svc = get_metadata_service(provider)
+    try:
+        return svc.search_artists(request.query, request.limit or 20)
+    except CatalogUnavailable:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Artist search failed: {str(e)}") from e
+
+
+@app.get("/api/artist/{artist_id}")
+def get_artist(artist_id: str, provider: Optional[str] = Query(None)):
+    """Artist details including albums."""
+    p = resolve_metadata_provider(provider)
+    artist = get_metadata_service(p).get_artist_details(artist_id)
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    return artist
 
 
 @app.post("/api/reverse/youtube")
@@ -448,6 +482,100 @@ def download_album(request: AlbumDownloadRequest):
     return {**result, "album_id": request.album_id}
 
 
+# Albums queued at most by one "download all" click
+ARTIST_ALBUM_CAP = 50
+
+
+@app.post("/api/download/artist")
+def download_artist(request: ArtistDownloadRequest):
+    """Queue downloads for all albums by an artist (skips tracks already in the library)."""
+    provider = resolve_metadata_provider(request.provider)
+    if request.location != "navidrome":
+        # Browser downloads are fetched one track at a time by the page; hundreds of
+        # them would pile up in the server's temp folder and be cleaned up unfetched
+        raise HTTPException(status_code=400, detail="Downloading a whole discography only works into a Navidrome library.")
+    svc = get_metadata_service(provider)
+    artist = svc.get_artist_details(request.artist_id)
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+
+    location = "navidrome"
+    location_msg = "Navidrome server"
+    output_format = resolve_format(request.format)
+    quality = resolve_quality(request.quality)
+    navidrome_path: Optional[str] = None
+    if location == "navidrome":
+        navidrome_path = resolve_navidrome_library_path_optional(request.navidrome_library)
+    max_retries = clamp_download_retries(request.max_retries)
+    artist_name = artist.get("name") or "Artist"
+
+    albums_out = []
+    total_queued = skipped_library = skipped_inflight = reattached = failed_albums = 0
+    for alb in (artist.get("albums") or [])[:ARTIST_ALBUM_CAP]:
+        album_id = str(alb.get("id") or "")
+        if not album_id:
+            continue
+        try:
+            album = svc.get_album_details(album_id)
+        except Exception as e:
+            print(f"Artist download: failed to fetch album {album_id}: {e}")
+            failed_albums += 1
+            continue
+        if not album or not album.get("tracks"):
+            continue
+        result = plan_track_batch(
+            album_id, album["name"], album["artist"], album["tracks"], provider, location,
+            output_format, quality, max_retries, navidrome_path,
+            album_artist=(album.get("artists") or [album["artist"]])[0],
+        )
+        skipped_library += result["skipped_library"]
+        skipped_inflight += result["skipped_inflight"]
+        entry = {
+            "album_id": album_id,
+            "name": album.get("name") or alb.get("name") or "Album",
+            "artist": album.get("artist") or artist_name,
+            "album_art": album.get("album_art") or alb.get("album_art"),
+        }
+        if result["already_running"]:
+            # Still downloading from an earlier click: re-attach so the client shows progress
+            reattached += 1
+            albums_out.append({**entry, "total_tracks": max(result["skipped_inflight"], 1),
+                               "skipped_tracks": 0, "queued_track_ids": [], "already_running": True})
+        elif result["queued"]:
+            total_queued += len(result["queued"])
+            albums_out.append({**entry, "total_tracks": len(result["queued"]),
+                               "skipped_tracks": result["skipped_library"] + result["skipped_inflight"],
+                               "queued_track_ids": [t["id"] for t in result["queued"]]})
+
+    skipped = skip_summary(skipped_library, skipped_inflight)
+    if not albums_out:
+        if skipped_inflight and not skipped_library:
+            detail = f"All of {artist_name}'s tracks are still downloading; check the queue."
+        elif skipped_inflight:
+            detail = f"Nothing new to download: {skipped}."
+        else:
+            detail = f"All of {artist_name}'s tracks are already in your library."
+        raise HTTPException(status_code=400, detail=detail)
+
+    if total_queued == 0 and reattached:
+        message = f"Already downloading; showing {reattached} album(s) by {artist_name} in progress"
+    else:
+        message = f"Queued {total_queued} track(s) across {len(albums_out)} album(s) by {artist_name} to {location_msg}"
+    if skipped:
+        message += f" ({skipped} skipped)"
+    if failed_albums:
+        message += f" ({failed_albums} album(s) failed to load)"
+    return {
+        "status": "queued" if total_queued else "already_running",
+        "message": message,
+        "artist_id": request.artist_id,
+        "artist_name": artist_name,
+        "albums": albums_out,
+        "total_queued": total_queued,
+        "total_skipped": skipped_library + skipped_inflight,
+    }
+
+
 def _get_playlist_or_404(provider: str, playlist_id: str) -> Dict:
     svc = get_metadata_service(provider)
     playlist = svc.get_playlist_details(playlist_id)
@@ -628,42 +756,80 @@ def check_track_exists(
     navidrome_library: Optional[str] = Query(None),
     format: Optional[str] = Query(None),
 ):
-    """Check if a track is already present (see below).
+    """Check if a track is already in the library.
 
-    - location=local: only files on this server (downloads/temp or downloads root).
-      Does not use completed_track_downloads. Local browser saves go to the client PC.
-    - location=navidrome: on-disk file under the chosen library (navidrome_library path),
-      or any configured library if navidrome_library is omitted; also completion DB / temp.
+    - location=local: always false. Browser downloads go to the user's computer.
+    - location=navidrome: the fingerprint index or an on-disk file under the chosen
+      library (any configured library if navidrome_library is omitted), or the download history.
     """
     p = resolve_metadata_provider(provider)
     svc = get_metadata_service(p)
-    try:
-        if location not in ("local", "navidrome"):
-            location = "local"
+    if location != "navidrome":
+        return {"exists": False, "file_path": None}
+    ext = resolve_format(format)
+    track_info = svc.get_track_details(track_id)
+    if not track_info:
+        return {"exists": False, "file_path": None}
+    return {"exists": track_in_library(track_id, track_info, p, location, navidrome_library, ext),
+            "file_path": None}
 
-        track_info = svc.get_track_details(track_id)
-        if not track_info:
-            return {"exists": False, "file_path": None}
 
-        ext = resolve_format(format)
-        if location == "local":
-            # Browser downloads are saved on the user's computer; the server can't see them
-            return {"exists": False, "file_path": None}
+@app.post("/api/tracks/exists")
+def check_tracks_exist(request: TracksExistsRequest):
+    """Batch "already in library" check for search results. The client sends the
+    track metadata it already has, so no catalog request is made per track."""
+    p = resolve_metadata_provider(request.provider)
+    results: Dict[str, bool] = {}
+    for item in request.tracks:
+        info = {"id": item.id, "name": item.name or "", "artist": item.artist or "", "album": item.album or ""}
+        try:
+            results[item.id] = track_in_library(item.id, info, p, request.location or "local",
+                                                request.navidrome_library, DEFAULT_FORMAT)
+        except HTTPException:
+            raise
+        except Exception as e:
+            print(f"tracks/exists check failed for {item.id}: {e}")
+            results[item.id] = False
+    return {"results": results}
 
-        if navidrome_library:
-            roots = [resolve_navidrome_library_path_optional(navidrome_library)]
-        else:
-            if has_completed_download(track_id, p):
-                return {"exists": True, "file_path": None}
-            roots = config.NAVIDROME_MUSIC_PATHS_LIST
-        exists = any(navidrome_service.track_file_exists(track_info, ext, root) for root in roots)
-        return {"exists": exists, "file_path": None}
-    except HTTPException:
-        raise
-    except CatalogUnavailable:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error checking track: {str(e)}") from e
+
+@app.get("/api/album/{album_id}/exists")
+def check_album_exists(
+    album_id: str,
+    provider: Optional[str] = Query(None),
+    location: str = Query("local"),
+    navidrome_library: Optional[str] = Query(None),
+):
+    """How many of an album's tracks are already in the chosen library."""
+    p = resolve_metadata_provider(provider)
+    album = get_metadata_service(p).get_album_details(album_id)
+    if not album:
+        raise HTTPException(status_code=404, detail="Album not found")
+    tracks = album.get("tracks") or []
+    have_ids = [
+        str(t["id"]) for t in tracks
+        if t.get("id") and track_in_library(str(t["id"]), t, p, location, navidrome_library, DEFAULT_FORMAT)
+    ]
+    return {
+        "album_id": str(album.get("id", album_id)),
+        "total": len(tracks),
+        "have": len(have_ids),
+        "exists": bool(tracks) and len(have_ids) == len(tracks),
+        "track_ids": have_ids,
+    }
+
+
+@app.post("/api/library/reindex")
+def reindex_library():
+    """Rescan all library folders into the fingerprint index (no catalog requests)."""
+    threading.Thread(target=library_index.scan_library, daemon=True, name="library-reindex").start()
+    return {"status": "started", "message": "Library rescan started"}
+
+
+@app.get("/api/library/index-stats")
+def get_library_index_stats():
+    """Fingerprint index size and last scan time."""
+    return library_index.index_stats()
 
 
 @app.get("/api/formats")

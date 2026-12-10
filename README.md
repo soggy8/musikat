@@ -1,6 +1,6 @@
 # Musikat — Navidrome and local downloads
 
-Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks and albums, download audio from **YouTube** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
+Search **Deezer** (default, no API key) or **Spotify** (optional credentials) for tracks, albums and artists, download audio from **YouTube** with **yt-dlp**, apply ID3 tags and artwork, then save to your **browser downloads** or copy into **one or more Navidrome music library folders** on the server.
 
 Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER` in `.env`.
 
@@ -14,12 +14,14 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 ## Features
 
-- Search **Deezer** or **Spotify** for tracks and albums
+- Search **Deezer** or **Spotify** for tracks, albums and artists, with results as you type (arrow keys + Enter to pick one)
+- **Artist pages:** see an artist's albums and singles and download the whole discography into a Navidrome library in one click
 - **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
 - Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
 - **Download to:** local (browser) **or** any **configured Navidrome music root** (multiple libraries supported — no need to run separate app instances)
-- Web UI with download queue and status polling
+- **"In library" marks:** songs, albums and artists already in your Navidrome library are marked, even when their files are named differently or are in another format. Albums you only partly have offer "Download missing".
+- Web UI with toasts, a download queue that folds into a corner button, and status polling
 - Background **library sync** (optional): scan Navidrome folders and align “already downloaded” state with the catalog
 
 ## Architecture
@@ -101,6 +103,7 @@ The app writes files **on disk** under paths the server is allowed to use. Navid
 | `NAVIDROME_SYNC_ENABLED` | `true`/`false` — background scan of library paths to sync “already downloaded” hints (default on) |
 | `NAVIDROME_SYNC_INTERVAL_HOURS` | Between sync runs |
 | `NAVIDROME_SYNC_INITIAL_DELAY_SEC` | Delay before first sync after startup |
+| `LIBRARY_INDEX_REFRESH_MINUTES` | How often the library index rescans your music folders for "In library" marks (default 10; only changed files are read). Settings → **Rescan library now** runs it at once. |
 
 **Examples**
 
@@ -165,14 +168,22 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 | GET | `/api/metadata/providers` | Deezer / Spotify and whether Spotify is configured |
 | GET | `/api/navidrome/libraries` | `{ "libraries": [ { "path", "label" }, ... ] }` — roots from env |
 | GET | `/api/formats` | Audio format and quality defaults |
-| POST | `/api/search` | Body: `query`, `provider`, `limit` |
+| POST | `/api/search` | Track search. Body: `query`, `provider`, `limit` |
 | POST | `/api/search/albums` | Album search |
+| POST | `/api/search/artists` | Artist search |
+| GET | `/api/album/{id}` | Album plus tracks |
+| GET | `/api/artist/{id}` | Artist plus albums and singles |
+| GET | `/api/album/{id}/exists` | `{ have, total, exists, track_ids }` for the chosen library |
+| POST | `/api/tracks/exists` | Batch "in library" check for up to 100 tracks. Body: `tracks` (`id`, `name`, `artist`, `album`), `location`, `navidrome_library` |
+| POST | `/api/download/artist` | Every album of an artist (up to 50) into a Navidrome library; skips songs you have |
 | POST | `/api/download` | Body includes `track_id`, `location` (`local` \| `navidrome`), optional `navidrome_library` (absolute path; must match server config), `provider`, format/quality |
 | POST | `/api/download/album` | Album download; same `location` / `navidrome_library` pattern |
 | POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album or playlist link). Returns the album or playlist with its tracks, `type` and `provider` |
 | GET | `/api/playlist/{id}` | Playlist with tracks; `?provider=` |
 | POST | `/api/download/playlist` | Body: `playlist_id`, `provider`, plus the same options as album downloads |
-| POST | `/api/reverse/download` | YouTube → metadata flow |
+| POST | `/api/reverse/download` | YouTube → metadata flow. Optional `skip_if_exists`: if the song is already in the library, nothing is downloaded and the job completes with `stage: "skipped"` |
+| POST | `/api/library/reindex` | Rescan the library index now |
+| GET | `/api/library/index-stats` | Files in the library index and the last scan time |
 | GET | `/api/track/{id}/exists` | Duplicate check; supports `location` and optional `navidrome_library` |
 | GET | `/api/download/status/{track_id}` | Job status |
 
