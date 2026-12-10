@@ -51,6 +51,7 @@ from models import (  # noqa: E402
     SearchRequest,
     TrackResponse,
     TracksExistsRequest,
+    WantedRetryRequest,
 )
 from services import clients, importers  # noqa: E402
 from services.errors import CatalogUnavailable  # noqa: E402
@@ -70,6 +71,7 @@ from utils.job_store import (  # noqa: E402
 )
 import playlist_files  # noqa: E402
 import subscriptions  # noqa: E402
+import wanted  # noqa: E402
 import upgrade  # noqa: E402
 from utils import import_store, library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
@@ -106,6 +108,7 @@ init_jobs_db()
 import_store.init_import_db()
 subscriptions.init_subscriptions_db()
 playlist_files.init_playlist_files_db()
+wanted.init_wanted_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
@@ -799,6 +802,51 @@ def download_import(import_id: str, request: ImportDownloadRequest):
             kind="playlist", source=resolve_source(request.source),
         )
     return {**result, "batch_id": f"import-{import_id}", "playlist_file": made}
+
+
+# ============ FAILED DOWNLOADS, TRIED AGAIN LATER ============
+
+def _start_wanted(item: Dict) -> None:
+    o = item["options"]
+    try:
+        library = resolve_navidrome_library_path_optional(o.get("navidrome_library"))
+    except HTTPException:
+        library = config.NAVIDROME_MUSIC_PATHS_LIST[0]  # that library is no longer configured
+    try:
+        source = resolve_source(o.get("source"))
+    except HTTPException:
+        source = "auto"  # that source was turned off since
+    upsert_job(item["track_id"], status="queued", message="Trying again (it failed before)", progress=0,
+               stage="queued", payload={"provider": item["provider"], "record_track_id": item["track_id"]})
+    submit_download(download_and_process, item["track_id"], "navidrome", None, o.get("format"), o.get("quality"),
+                    item["provider"], clamp_download_retries(o.get("max_retries")), library, source)
+
+
+wanted.start_background(_start_wanted)
+
+
+@app.get("/api/wanted")
+def list_wanted():
+    """Downloads into the library that failed, and when they are tried again."""
+    return {"items": wanted.list_all(), "retry_times": config.RETRY_FAILED_TIMES,
+            "retry_hours": config.RETRY_FAILED_HOURS}
+
+
+@app.post("/api/wanted/retry")
+def retry_wanted(request: WantedRetryRequest):
+    """Try now: the songs given, or all of them."""
+    if request.items:
+        items = [x for x in (wanted.get(i.track_id, i.provider) for i in request.items) if x]
+    else:
+        items = wanted.list_all()
+    return {"started": wanted.retry(items, _start_wanted)}
+
+
+@app.delete("/api/wanted/{provider}/{track_id}")
+def delete_wanted(provider: str, track_id: str):
+    if not wanted.remove(track_id, provider):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"deleted": True}
 
 
 # ============ UPGRADE TO FLAC ============

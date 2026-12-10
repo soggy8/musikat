@@ -21,6 +21,7 @@ from fastapi import HTTPException
 import config
 import notify
 import playlist_files
+import wanted
 from services.errors import CatalogUnavailable
 from services.clients import (
     metadata_service,
@@ -81,6 +82,7 @@ def _run_logged(fn, *args) -> None:
     finally:
         if args and isinstance(args[0], str):
             _job_labels.pop(args[0], None)
+            _retry_plans.pop(args[0], None)
 
 
 def submit_download(fn, *args) -> None:
@@ -240,13 +242,22 @@ def get_duplicate_download_reason(
 
 # "Artist - Title" of running jobs, for failure notifications
 _job_labels: Dict[str, str] = {}
+# How to try a running library download again if it fails (see wanted.py)
+_retry_plans: Dict[str, Dict] = {}
 
 
 def _fail(job_id: str, message: str) -> None:
     """Mark a job failed and remove whatever it staged (partial downloads, .part files)."""
     upsert_job(job_id, status="error", message=message, progress=0)
     shutil.rmtree(_job_dir(job_id), ignore_errors=True)
-    notify.download_failed(_job_labels.pop(job_id, ""), message)
+    label = _job_labels.pop(job_id, "")
+    notify.download_failed(label, message)
+    plan = _retry_plans.pop(job_id, None)
+    if plan:
+        try:
+            wanted.record_failure(job_id, plan["provider"], label or job_id, plan["options"], message)
+        except Exception as e:
+            print(f"Could not keep {job_id} for a later try: {e}")
 
 
 def _deliver(
@@ -286,6 +297,7 @@ def _deliver(
     _job_labels.pop(job_id, None)
     if record and record[0]:
         record_completed_download(*record)
+        wanted.resolved(*record)
 
 
 def _from_soulseek(track_id: str, track_info: Dict, download_path: str) -> Dict:
@@ -357,6 +369,10 @@ def download_and_process(
     output_format = output_format or DEFAULT_FORMAT
     audio_quality = audio_quality or config.AUDIO_QUALITY
     try:
+        if location == "navidrome" and not pick:
+            _retry_plans[track_id] = {"provider": metadata_provider, "options": {
+                "format": output_format, "quality": audio_quality, "max_retries": max_retries,
+                "navidrome_library": navidrome_library_path, "source": source}}
         svc = metadata_service_for(metadata_provider)
         if svc is None:
             _fail(track_id, "Spotify is not configured")
@@ -375,6 +391,7 @@ def download_and_process(
             upsert_job(track_id, status="completed", message="Already in your library", stage="completed",
                        progress=100)
             record_completed_download(track_id, metadata_provider)
+            wanted.resolved(track_id, metadata_provider)
             return
 
         download_path = get_download_path(track_info, job_temp_dir(track_id), output_format)

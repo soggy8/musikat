@@ -167,8 +167,80 @@ function followButtonHtml(kind, ref, provider, name) {
         data-follow-name="${escapeHtml(name || '')}" aria-pressed="false">Follow</button>`;
 }
 
+// ============ FAILED DOWNLOADS, TRIED AGAIN LATER ============
+
+let wantedPoll = null;
+
+function whenNext(item) {
+    if (item.running) return 'downloading now…';
+    if (!item.next_try_ms) return `gave up after ${item.attempts} tries`;
+    const min = Math.max(1, Math.round((item.next_try_ms - Date.now()) / 60000));
+    return `next try in ${min < 90 ? `${min} min` : `${Math.round(min / 60)} h`} (failed ${item.attempts}×)`;
+}
+
+async function loadWanted() {
+    let data;
+    try {
+        const response = await fetch(resolveAppUrl('api/wanted'));
+        if (!response.ok) return;
+        data = await response.json();
+    } catch {
+        return;
+    }
+    const items = data.items || [];
+    const section = document.getElementById('wantedSection');
+    section.classList.toggle('hidden', !items.length);
+    document.getElementById('wantedInfo').textContent = data.retry_times > 0
+        ? `Songs that failed to download into your library are tried again on their own: after ${data.retry_hours} h, then less often, ${data.retry_times} times.`
+        : 'Failed downloads are not tried again on their own (RETRY_FAILED_TIMES=0).';
+    document.getElementById('wantedList').innerHTML = items.map((w) => `
+        <li class="following-item" data-wanted-id="${escapeHtml(w.track_id)}" data-wanted-provider="${escapeHtml(w.provider)}">
+            <div class="import-item-text">
+                <span class="import-item-title">${escapeHtml(w.name)}</span>
+                <span class="import-item-sub">${escapeHtml(whenNext(w))}</span>
+                ${w.last_error ? `<span class="following-result is-error">${escapeHtml(w.last_error)}</span>` : ''}
+            </div>
+            <div class="following-actions">
+                <button type="button" class="btn btn-secondary btn-small" data-wanted-retry ${w.running ? 'disabled' : ''}>Try now</button>
+                <button type="button" class="btn btn-secondary btn-small" data-wanted-remove aria-label="Forget ${escapeHtml(w.name)}">Remove</button>
+            </div>
+        </li>`).join('');
+    clearTimeout(wantedPoll);
+    if (items.some((w) => w.running) && !document.getElementById('panelFollowing').classList.contains('hidden')) {
+        wantedPoll = setTimeout(loadWanted, 3000);
+    }
+}
+
+async function retryWanted(items) {
+    const response = await fetch(resolveAppUrl('api/wanted/retry'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) showToast(data.started ? `Trying ${data.started} song(s) again` : 'Already downloading', 'info');
+    loadWanted();
+}
+
+function initWanted() {
+    document.getElementById('wantedRetryAll').addEventListener('click', () => retryWanted([]));
+    document.getElementById('wantedList').addEventListener('click', async (e) => {
+        const item = e.target.closest('[data-wanted-id]');
+        if (!item) return;
+        const ref = { track_id: item.dataset.wantedId, provider: item.dataset.wantedProvider };
+        if (e.target.closest('[data-wanted-retry]')) {
+            retryWanted([ref]);
+        } else if (e.target.closest('[data-wanted-remove]')) {
+            await fetch(resolveAppUrl(`api/wanted/${encodeURIComponent(ref.provider)}/${encodeURIComponent(ref.track_id)}`),
+                { method: 'DELETE' });
+            loadWanted();
+        }
+    });
+}
+
 function initFollowingPanel() {
     loadSubscriptions();
+    loadWanted();
     if (followingPanelReady) return;
     followingPanelReady = true;
     const kind = document.getElementById('syncKind');
@@ -179,6 +251,7 @@ function initFollowingPanel() {
     };
     kind.addEventListener('change', update);
     update();
+    initWanted();
 
     document.getElementById('syncForm').addEventListener('submit', async (e) => {
         e.preventDefault();

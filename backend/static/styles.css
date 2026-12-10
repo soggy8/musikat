@@ -1926,3 +1926,16 @@ button.album-card {
         width: 100%;
     }
 }
+
+/* Failed downloads in the Following tab */
+.wanted-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 28px;
+}
+
+.wanted-head .following-subheading {
+    margin: 0;
+}

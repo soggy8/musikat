@@ -117,6 +117,11 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Failed downloads into the library are tried again after this many hours, then
+# 4x and 16x that, up to RETRY_FAILED_TIMES tries (0 = never)
+RETRY_FAILED_TIMES = max(0, int(_number("RETRY_FAILED_TIMES", "3")))
+RETRY_FAILED_HOURS = max(0.1, _number("RETRY_FAILED_HOURS", "6", float))
+
 # Notifications (see notify.py): addresses to send to, and which events
 NOTIFY_URLS = [
     u for u in re.split(r"[\s,]+", os.getenv("NOTIFY_URLS", "").strip())

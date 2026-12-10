@@ -19,6 +19,16 @@ class SearchRequest(BaseModel):
         return v
 
 
+class WantedItem(BaseModel):
+    track_id: str = Field(..., max_length=100)
+    provider: str = Field(..., max_length=20)
+
+
+class WantedRetryRequest(BaseModel):
+    """Songs to try again now; none means all of them."""
+    items: List[WantedItem] = Field(default_factory=list, max_length=500)
+
+
 class SoulseekPick(BaseModel):
     """A file from GET /api/sources/soulseek/{track_id}."""
     username: str = Field(..., min_length=1, max_length=100)

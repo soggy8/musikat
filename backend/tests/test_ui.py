@@ -38,7 +38,9 @@ ALBUM = {"id": "ui-al1", "name": "Doolittle", "artist": "Pixies", "artists": ["P
 # Not on the album, so still missing from the library when the picker tests run
 SINGLES = [_track("ui-t4", "Gigantic", album="Surfer Rosa", album_id="ui-al2"),
            _track("ui-t5", "Where Is My Mind", album="Surfer Rosa", album_id="ui-al2"),
-           _track("ui-t6", "Cactus", album="Surfer Rosa", album_id="ui-al2")]
+           _track("ui-t6", "Cactus", album="Surfer Rosa", album_id="ui-al2"),
+           _track("ui-t7", "Bone Machine", album="Surfer Rosa", album_id="ui-al2")]
+FAIL_ONCE = {"Bone Machine"}  # its first download fails
 ARTIST = {"id": "1001", "name": "Pixies", "artist_art": None,
           "albums": [{k: ALBUM[k] for k in ("id", "name", "artist", "album_art", "release_date", "total_tracks")}]}
 PLAYLIST = {"id": "9001", "name": "Indie mix", "artist": "Someone", "album_art": None, "release_date": "",
@@ -137,6 +139,9 @@ def server(tmp_path_factory):
     mp.setattr(clients.navidrome_service, "finalize_track", lambda p: {"success": True})
 
     def fake_youtube(name, artist, download_path, track_info, video_id, fmt, quality):
+        if name in FAIL_ONCE:
+            FAIL_ONCE.discard(name)
+            return {"success": False, "error": "Sign in to confirm you're not a bot"}
         path = f"{Path(download_path).with_suffix('')}.{fmt}"
         Path(path).write_bytes(b"\0" * 2048)
         return {"success": True, "file_path": path, "match_title": name}
@@ -370,3 +375,26 @@ def test_a_playlist_downloaded_into_the_library_becomes_a_playlist_file(page, se
     lines = (library / "Playlists" / "Indie mix.m3u").read_text(encoding="utf-8").splitlines()
     assert lines[:2] == ["#EXTM3U", "#PLAYLIST:Indie mix"]
     assert [x for x in lines if not x.startswith("#")] == ["../Pixies/Doolittle/Hey.flac", "../Pixies/Doolittle/Debaser.flac"]
+
+
+def test_a_failed_download_is_listed_and_can_be_tried_again(page, server):
+    use_library(page)
+    search(page, "bone machine")
+    card = ".track-card[data-track-id='ui-t7']"
+    page.wait_for_selector(card)
+    page.hover(card)
+    page.click(f"{card} [data-download-track]")
+    page.wait_for_selector(".status-item:has-text('not a bot')", timeout=15000)
+    page.click("#tabFollowing")
+    item = "#wantedList [data-wanted-id='ui-t7']"
+    page.wait_for_selector(item)
+    assert "Pixies - Bone Machine" in page.inner_text(item)
+    assert "next try in 6 h" in page.inner_text(item)
+    page.click(f"{item} [data-wanted-retry]")
+    folder = server["library"] / "Pixies" / "Surfer Rosa"
+    for _ in range(100):
+        if any(p.stem == "Bone Machine" for p in folder.glob("*")):
+            break
+        time.sleep(0.1)
+    assert any(p.stem == "Bone Machine" for p in folder.glob("*"))
+    page.wait_for_selector(item, state="detached", timeout=10000)  # done, so off the list
