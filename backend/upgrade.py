@@ -19,6 +19,7 @@ import mutagen
 from mutagen.flac import FLAC, Picture
 
 import config
+import playlist_files
 from services.clients import navidrome_service
 from services.soulseek import DURATION_TOLERANCE_SEC
 from utils import library_index
@@ -206,6 +207,7 @@ def upgrade_file(job_id: str, path: str, soulseek) -> None:
 
         library_index.remove_file(path)
         library_index.upsert_file(target)
+        playlist_files.refresh_soon()  # playlists pointing at the old file now get the FLAC
         navidrome_service.finalize_track(target)
         upsert_job(job_id, status="completed", stage="completed", progress=100, file_path=target,
                    message=f"Upgraded to FLAC (from {result.get('username') or 'Soulseek'})")

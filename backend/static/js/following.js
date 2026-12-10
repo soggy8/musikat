@@ -102,6 +102,7 @@ function subscriptionOptions() {
         quality: (qualitySelect && qualitySelect.value) || defaultQuality,
         max_retries: getDownloadMaxRetries(),
         source: getDownloadSource(),
+        playlist_file: makePlaylists(),
     };
 }
 

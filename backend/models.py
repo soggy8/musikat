@@ -98,6 +98,7 @@ class PlaylistDownloadRequest(BaseModel):
     max_retries: Optional[int] = 0
     navidrome_library: Optional[str] = None
     source: Optional[str] = None
+    make_playlist: Optional[bool] = False  # also write a playlist file into the library
 
 
 class SubscriptionRequest(BaseModel):
@@ -111,6 +112,8 @@ class SubscriptionRequest(BaseModel):
     quality: Optional[str] = None
     max_retries: Optional[int] = 0
     source: Optional[str] = None
+    # Playlists and song lists: also keep a playlist file in the library (PLAYLIST_FILES)
+    playlist_file: Optional[bool] = True
 
 
 class UpgradeRequest(BaseModel):
@@ -138,6 +141,7 @@ class ImportDownloadRequest(BaseModel):
     max_retries: Optional[int] = 0
     navidrome_library: Optional[str] = None
     source: Optional[str] = None
+    make_playlist: Optional[bool] = False  # also write a playlist file into the library
 
 
 class ArtistDownloadRequest(BaseModel):

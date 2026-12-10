@@ -8,6 +8,7 @@ import re
 import secrets
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import quote, unquote
@@ -67,6 +68,7 @@ from utils.job_store import (  # noqa: E402
     reset_stale_inflight_jobs,
     upsert_job,
 )
+import playlist_files  # noqa: E402
 import subscriptions  # noqa: E402
 import upgrade  # noqa: E402
 from utils import import_store, library_index  # noqa: E402
@@ -103,6 +105,7 @@ app = FastAPI(title="Musikat API", version="1.4.0")
 init_jobs_db()
 import_store.init_import_db()
 subscriptions.init_subscriptions_db()
+playlist_files.init_playlist_files_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
@@ -130,6 +133,7 @@ start_navidrome_library_sync_background(deezer_service, spotify_service)
 library_index.init_library_index_db()
 library_index.start_library_index_background()
 subscriptions.start_background(get_metadata_service)
+playlist_files.start_background()
 
 
 @app.exception_handler(CatalogUnavailable)
@@ -655,13 +659,38 @@ def download_playlist(request: PlaylistDownloadRequest):
     """Download every track of a Deezer or Spotify playlist into the usual Artist/Album layout."""
     provider = resolve_metadata_provider(request.provider)
     playlist = _get_playlist_or_404(provider, request.playlist_id)
-    result = queue_track_batch(
-        f"{provider}-{request.playlist_id}", playlist["name"], playlist["artist"], playlist["tracks"],
-        provider, request.location, request.format, request.quality,
-        request.max_retries, request.navidrome_library, kind="playlist",
-        source=resolve_source(request.source),
-    )
-    return {**result, "playlist_id": request.playlist_id}
+    # First, so the playlist is made even when every song is already in the library
+    made = _make_playlist_file(request, f"playlist-{provider}-{request.playlist_id}", playlist["name"],
+                               playlist["tracks"])
+    with _mention_playlist_file(made):
+        result = queue_track_batch(
+            f"{provider}-{request.playlist_id}", playlist["name"], playlist["artist"], playlist["tracks"],
+            provider, request.location, request.format, request.quality,
+            request.max_retries, request.navidrome_library, kind="playlist",
+            source=resolve_source(request.source),
+        )
+    return {**result, "playlist_id": request.playlist_id, "playlist_file": made}
+
+
+@contextmanager
+def _mention_playlist_file(made: Optional[str]):
+    """"Nothing to download" still made the playlist: say so in the message."""
+    try:
+        yield
+    except HTTPException as e:
+        if made and e.status_code == 400:
+            e.detail = f"{e.detail} The playlist is saved in your library as {made}."
+        raise
+
+
+def _make_playlist_file(request, key: str, name: str, tracks: List[Dict]) -> Optional[str]:
+    """Playlist file for a playlist or import downloaded into the library; its path
+    relative to the library, or None."""
+    if not (request.make_playlist and request.location == "navidrome" and config.PLAYLIST_FILES_ENABLED):
+        return None
+    root = resolve_navidrome_library_path_optional(request.navidrome_library)
+    saved = playlist_files.save(key, name, root, playlist_files.songs_from_tracks(tracks))
+    return os.path.relpath(saved["file"], root) if saved else None
 
 
 # ============ IMPORT (CSV, M3U, ListenBrainz, Last.fm) ============
@@ -762,12 +791,14 @@ def download_import(import_id: str, request: ImportDownloadRequest):
     tracks = [m["track"] for m in job["matches"] if m["track"] and str(m["track"]["id"]) in wanted]
     if not tracks:
         raise HTTPException(status_code=400, detail="Choose at least one matched song.")
-    result = queue_track_batch(
-        f"import-{import_id}", job["name"], "", tracks, job["provider"], request.location,
-        request.format, request.quality, request.max_retries, request.navidrome_library,
-        kind="playlist", source=resolve_source(request.source),
-    )
-    return {**result, "batch_id": f"import-{import_id}"}
+    made = _make_playlist_file(request, f"import-{import_id}", job["name"], tracks)
+    with _mention_playlist_file(made):
+        result = queue_track_batch(
+            f"import-{import_id}", job["name"], "", tracks, job["provider"], request.location,
+            request.format, request.quality, request.max_retries, request.navidrome_library,
+            kind="playlist", source=resolve_source(request.source),
+        )
+    return {**result, "batch_id": f"import-{import_id}", "playlist_file": made}
 
 
 # ============ UPGRADE TO FLAC ============
@@ -851,6 +882,7 @@ def create_subscription(request: SubscriptionRequest):
         "quality": resolve_quality(request.quality),
         "max_retries": clamp_download_retries(request.max_retries),
         "source": resolve_source(request.source),
+        "playlist_file": bool(request.playlist_file),
     }
     known: List[str] = []
     if kind == "artist":
@@ -894,6 +926,7 @@ def check_subscription(sub_id: str):
 def delete_subscription(sub_id: str):
     if not subscriptions.delete(sub_id):
         raise HTTPException(status_code=404, detail="Not found")
+    playlist_files.forget(f"sub-{sub_id}")  # the playlist stays in Navidrome, no longer updated
     return {"deleted": True}
 
 
@@ -1221,6 +1254,7 @@ async def get_available_formats():
         "soulseek_enabled": config.SOULSEEK_ENABLED,
         "soulseek_formats": config.SOULSEEK_FORMATS if config.SOULSEEK_ENABLED else [],
         "soundcloud_enabled": config.SOUNDCLOUD_ENABLED,
+        "playlist_files_enabled": config.PLAYLIST_FILES_ENABLED,
     }
 
 @app.get("/api/health")

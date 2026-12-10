@@ -19,6 +19,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 import config
+import playlist_files
 from services.errors import CatalogUnavailable
 from services.clients import (
     metadata_service,
@@ -138,6 +139,7 @@ def copy_into_library(src: str, track_info: dict, library_root: Optional[str]) -
         library_index.upsert_file(str(target))
     except Exception as e:
         print(f"Library index upsert failed (non-fatal): {e}")
+    playlist_files.refresh_soon()
     return target
 
 

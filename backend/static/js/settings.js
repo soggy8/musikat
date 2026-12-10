@@ -67,6 +67,30 @@ function initDownloadSource(soulseek, formats, soundcloud) {
     el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.source, el.value));
 }
 
+// "Make playlists in the library": on unless turned off; shown when the server writes playlist files
+function initPlaylistSetting(enabled) {
+    const row = document.getElementById('makePlaylistsRow');
+    const el = document.getElementById('makePlaylists');
+    if (!row || !el) return;
+    row.classList.toggle('hidden', !enabled);
+    el.checked = loadSetting(SETTINGS_STORAGE.playlists) !== '0';
+    el.addEventListener('change', () => saveSetting(SETTINGS_STORAGE.playlists, el.checked ? '1' : '0'));
+}
+
+function makePlaylists() {
+    const row = document.getElementById('makePlaylistsRow');
+    const el = document.getElementById('makePlaylists');
+    return !!(row && el && !row.classList.contains('hidden') && el.checked);
+}
+
+/** Toast for a playlist file written into the library (download responses carry playlist_file) */
+function announcePlaylistFile(result) {
+    if (result && result.playlist_file) {
+        showToast(`Playlist saved in your library as ${result.playlist_file}; songs are added as they download.`,
+            'info', 7000);
+    }
+}
+
 function initRetrySetting() {
     const el = document.getElementById('autoRetryDownload');
     if (!el) return;
@@ -219,6 +243,7 @@ async function loadFormatOptions() {
             defaultFormat = data.default_format || 'm4a';
             defaultQuality = data.default_quality || '192';
             initDownloadSource(data.soulseek_enabled, data.soulseek_formats, data.soundcloud_enabled);
+            initPlaylistSetting(!!data.playlist_files_enabled);
             document.getElementById('upgradeRow')?.classList.toggle('hidden', !data.soulseek_enabled);
             
             audioFormatSelect.innerHTML = availableFormats.map(fmt =>

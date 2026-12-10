@@ -20,6 +20,7 @@ import uvicorn  # noqa: E402
 import app as app_module  # noqa: E402
 import downloads  # noqa: E402
 import subscriptions  # noqa: E402
+from utils import library_index  # noqa: E402
 from services import clients  # noqa: E402
 
 pytestmark = pytest.mark.ui
@@ -40,7 +41,7 @@ SINGLES = [_track("ui-t4", "Gigantic", album="Surfer Rosa", album_id="ui-al2"),
            _track("ui-t6", "Cactus", album="Surfer Rosa", album_id="ui-al2")]
 ARTIST = {"id": "1001", "name": "Pixies", "artist_art": None,
           "albums": [{k: ALBUM[k] for k in ("id", "name", "artist", "album_art", "release_date", "total_tracks")}]}
-PLAYLIST = {"id": "pl1", "name": "Indie mix", "artist": "Someone", "album_art": None, "release_date": "",
+PLAYLIST = {"id": "9001", "name": "Indie mix", "artist": "Someone", "album_art": None, "release_date": "",
             "total_tracks": 2, "tracks": TRACKS[:2]}
 
 
@@ -66,7 +67,7 @@ class FakeCatalog:
         return dict(ARTIST) if artist_id == "1001" else None
 
     def get_playlist_details(self, playlist_id):
-        return dict(PLAYLIST) if playlist_id == "pl1" else None
+        return dict(PLAYLIST) if playlist_id == "9001" else None
 
 
 def _staged(base, ext):
@@ -349,3 +350,23 @@ def test_youtube_tab_and_closing_the_picker(page):
     assert "93% match" in text and "41% match" in text and "(+49s)" in text  # the live version is longer
     page.keyboard.press("Escape")
     assert page.is_hidden("#sourceModal")
+
+
+def test_a_playlist_downloaded_into_the_library_becomes_a_playlist_file(page, server):
+    library = server["library"]
+    for t in PLAYLIST["tracks"]:  # in the library and indexed, as tagged downloads would be
+        path = library / "Pixies" / "Doolittle" / f"{t['name']}.flac"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\0" * 64)
+        library_index._upsert_row(str(path), str(library), "Pixies", "Doolittle", t["name"], ".flac", 64, 0.0)
+    use_library(page)
+    page.click("#tabSettings")
+    assert page.is_checked("#makePlaylists")
+    page.click("#tabSearch")
+    search(page, "https://www.deezer.com/playlist/9001")
+    page.wait_for_selector("#albumModal:not(.hidden)")
+    page.click("#downloadAlbumBtn")
+    page.wait_for_selector(".toast:has-text('Playlists/Indie mix.m3u')")
+    lines = (library / "Playlists" / "Indie mix.m3u").read_text(encoding="utf-8").splitlines()
+    assert lines[:2] == ["#EXTM3U", "#PLAYLIST:Indie mix"]
+    assert [x for x in lines if not x.startswith("#")] == ["../Pixies/Doolittle/Hey.flac", "../Pixies/Doolittle/Debaser.flac"]

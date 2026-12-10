@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import config
+import playlist_files
 from downloads import plan_track_batch, skip_summary
 from services import importers
 from utils.job_store import _db
@@ -211,7 +212,9 @@ def _check_playlist(sub: Dict, svc) -> Dict:
         raise LookupError("the playlist is gone or private")
     known = set(sub["known"])
     new = [t for t in playlist.get("tracks") or [] if str(t.get("id")) not in known]
-    return _queue_tracks(sub, new, [str(t["id"]) for t in new], known)
+    result = _queue_tracks(sub, new, [str(t["id"]) for t in new], known)
+    result["songs"] = playlist_files.songs_from_tracks(playlist.get("tracks") or [])
+    return result
 
 
 def _check_list(sub: Dict, svc) -> Dict:
@@ -230,6 +233,9 @@ def _check_list(sub: Dict, svc) -> Dict:
     missing = len(new_songs) - sum(1 for m in matches if m["track"])
     if missing:
         result["message"] += f"; {missing} not found in the catalog"
+    # The whole current list, in its order (a Weekly Jams file shows this week's songs)
+    result["songs"] = [playlist_files.song(s.get("artist"), s.get("title"), s.get("album"), s.get("duration_ms"))
+                       for s in listing["songs"]]
     return result
 
 
@@ -250,11 +256,21 @@ def check(sub_id: str, get_service: Callable[[str], Any]) -> Optional[Dict]:
                 result = _check_list(sub, svc)
             _set(sub_id, status="idle", known=result["known"], last_result=result["message"],
                  last_checked_ms=_now_ms())
+            if result.get("songs") is not None and sub["options"].get("playlist_file", True):
+                _save_playlist_file(sub, result["songs"])
         except Exception as e:
             detail = getattr(e, "detail", None) or str(e) or type(e).__name__
             print(f"Subscription check failed for {sub['name']}: {detail}")
             _set(sub_id, status="idle", last_result=f"Check failed: {detail}", last_checked_ms=_now_ms())
     return get(sub_id)
+
+
+def _save_playlist_file(sub: Dict, songs: List[Dict]) -> None:
+    try:
+        root = resolve_navidrome_library_path_optional(sub["options"].get("navidrome_library"))
+        playlist_files.save(f"sub-{sub['id']}", sub["name"], root, songs)
+    except Exception as e:
+        print(f"Playlist file for {sub['name']}: {e}")
 
 
 def check_in_background(sub_id: str, get_service: Callable[[str], Any]) -> None:

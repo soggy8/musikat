@@ -138,7 +138,7 @@ async function startAlbumDownload(collection, options = {}) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                ...(isPlaylist ? { playlist_id: collection.id } : { album_id: collection.id }),
+                ...(isPlaylist ? { playlist_id: collection.id, make_playlist: makePlaylists() } : { album_id: collection.id }),
                 location: place.location,
                 format: format,
                 quality: quality,
@@ -164,6 +164,7 @@ async function startAlbumDownload(collection, options = {}) {
         const result = await response.json();
         showDownloadStatus();
         if (result.message) showToast(result.message, 'info', 5000);
+        announcePlaylistFile(result);
 
         if (result.already_running) {
             // Started earlier (another tab, a page reload): follow the running jobs

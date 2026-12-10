@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app as app_module
+import playlist_files
 import subscriptions
 from utils.job_store import init_jobs_db
 
@@ -61,6 +62,10 @@ def env(monkeypatch):
     # Checks run synchronously in tests
     monkeypatch.setattr(subscriptions, "check_in_background",
                         lambda sub_id, get_service: subscriptions.check(sub_id, get_service))
+    saved, forgotten = {}, []
+    monkeypatch.setattr(playlist_files, "save", lambda key, name, root, songs: saved.__setitem__(key, (name, songs)))
+    monkeypatch.setattr(playlist_files, "forget", forgotten.append)
+    catalog.saved, catalog.forgotten = saved, forgotten
     return catalog, queued, state
 
 
@@ -168,3 +173,32 @@ def test_due_respects_the_interval(env, monkeypatch):
     assert sub_id in subscriptions.due(now_ms=int(time.time() * 1000) + 7 * 3600 * 1000)
     monkeypatch.setattr(subscriptions.config, "SUBSCRIPTION_CHECK_HOURS", 0)
     assert subscriptions.due(now_ms=int(time.time() * 1000) + 7 * 3600 * 1000) == []
+
+
+def test_synced_lists_keep_a_playlist_file(env, monkeypatch):
+    catalog, _, _ = env
+    client = TestClient(app_module.app)
+    sub = follow(client, kind="playlist", ref="pl7")["subscription"]
+    name, songs = catalog.saved[f"sub-{sub['id']}"]
+    assert name == "Mix" and [x["title"] for x in songs] == ["Song", "Song"]
+    catalog.playlist.append(track("p3", "Third"))
+    check(sub["id"])
+    assert [x["title"] for x in catalog.saved[f"sub-{sub['id']}"][1]] == ["Song", "Song", "Third"]
+
+    songs = [{"title": "Hey", "artist": "Pixies", "album": "Doolittle", "duration_ms": 211_000}]
+    monkeypatch.setitem(subscriptions.LIST_KINDS, "lastfm_loved", lambda ref: {"name": "Loved", "songs": songs})
+    lst = follow(client, kind="lastfm_loved", ref="kim")["subscription"]
+    assert catalog.saved[f"sub-{lst['id']}"][1] == [
+        {"artist": "Pixies", "title": "Hey", "album": "Doolittle", "duration_ms": 211_000}]
+
+    client.delete(f"/api/subscriptions/{sub['id']}")
+    assert catalog.forgotten == [f"sub-{sub['id']}"]
+
+
+def test_no_playlist_file_for_artists_or_when_turned_off(env):
+    catalog, _, _ = env
+    client = TestClient(app_module.app)
+    follow(client, kind="artist", ref="44")
+    off = follow(client, kind="playlist", ref="pl8", playlist_file=False)["subscription"]
+    assert catalog.saved == {}
+    assert off["options"]["playlist_file"] is False

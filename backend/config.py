@@ -117,6 +117,13 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Playlists written into the library as .m3u files, which Navidrome imports:
+# synced playlists, and playlists or imports downloaded into the library
+PLAYLIST_FILES_ENABLED = os.getenv("PLAYLIST_FILES", "true").lower().strip() in ("1", "true", "yes", "on")
+_playlists_dir = (os.getenv("PLAYLISTS_DIR") or "Playlists").strip().strip("/\\")
+PLAYLISTS_DIR = _playlists_dir if re.fullmatch(r"[^/\\]+", _playlists_dir) and _playlists_dir not in (".", "..") \
+    else "Playlists"
+
 # Extra tags: the MusicBrainz recording ID (looked up by ISRC, one request per
 # second) and ReplayGain track gain (measured with ffmpeg)
 MUSICBRAINZ_IDS_ENABLED = os.getenv("MUSICBRAINZ_IDS", "true").lower().strip() in ("1", "true", "yes", "on")

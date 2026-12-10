@@ -198,6 +198,7 @@ async function downloadImport() {
                 quality: (qualitySelect && qualitySelect.value) || defaultQuality,
                 max_retries: getDownloadMaxRetries(),
                 source: getDownloadSource(),
+                make_playlist: makePlaylists(),
                 ...navidromeLibraryField(place),
             }),
         });
@@ -208,6 +209,7 @@ async function downloadImport() {
         }
         showDownloadStatus();
         if (result.message) showToast(result.message, 'info', 5000);
+        announcePlaylistFile(result);
         if (result.already_running) {
             const item = { album_id: result.batch_id, name: currentImport.name, artist: '', album_art: null,
                 total_tracks: result.total_tracks };
