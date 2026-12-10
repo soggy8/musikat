@@ -100,3 +100,38 @@ def test_manual_artists_split_only_on_semicolons():
                               "album_artist": "Earth, Wind & Fire"}, "yt-x", {})
     assert info["artists"] == ["Earth, Wind & Fire", "Guest"]
     assert primary_album_artist(info) == "Earth, Wind & Fire"
+
+
+def test_reverse_download_can_skip_a_song_already_in_the_library(library, monkeypatch):
+    album = library / "Band" / "Album"
+    album.mkdir(parents=True)
+    (album / "Song.m4a").write_bytes(b"x")
+    monkeypatch.setattr(app_module.youtube_service, "extract_video_info",
+                        lambda url: {"success": True, "video_id": "abcdefghijk", "duration": 1})
+    monkeypatch.setattr(app_module.youtube_service, "download_by_video_id",
+                        lambda *a: pytest.fail("should not download"))
+    app_module.reverse_download_and_process(
+        "yt-skip", "https://youtu.be/abcdefghijk", "navidrome", None,
+        {"name": "Song", "artist": "Band", "album": "Album", "album_artist": "Band"}, "deezer", str(library), True)
+    job = get_job("yt-skip")
+    assert job["status"] == "completed" and job["stage"] == "skipped"
+
+
+def test_reverse_download_overwrites_nothing_by_default(library, monkeypatch):
+    album = library / "Band" / "Album"
+    album.mkdir(parents=True)
+    (album / "Song.m4a").write_bytes(b"old")
+    monkeypatch.setattr(app_module.youtube_service, "extract_video_info",
+                        lambda url: {"success": True, "video_id": "abcdefghijk", "duration": 1})
+
+    def download(video_id, path, fmt):
+        Path(path).write_bytes(b"new")
+        return {"success": True, "file_path": path}
+
+    monkeypatch.setattr(app_module.youtube_service, "download_by_video_id", download)
+    app_module.reverse_download_and_process(
+        "yt-again", "https://youtu.be/abcdefghijk", "navidrome", None,
+        {"name": "Song", "artist": "Band", "album": "Album", "album_artist": "Band"}, "deezer", str(library))
+    assert get_job("yt-again")["status"] == "completed"
+    assert (album / "Song.m4a").read_bytes() == b"old"  # a second copy, not an overwrite
+    assert (album / "Song (1).m4a").read_bytes() == b"new"

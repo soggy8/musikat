@@ -347,7 +347,9 @@ def reverse_download_and_process(
             track_info = manual_track_info(metadata or {}, job_id, yt_info)
 
         if skip_if_exists and physical_track_file_exists(track_info, location, DEFAULT_FORMAT, navidrome_library_path):
-            upsert_job(job_id, status="skipped", message="Track already exists at the target location, skipped",
+            # "completed" so the web UI and album totals treat it as done; API
+            # clients can tell a skip by stage == "skipped"
+            upsert_job(job_id, status="completed", message="Already in your library, skipped",
                        stage="skipped", progress=100)
             return
 
