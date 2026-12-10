@@ -10,6 +10,7 @@ import pytest
 import app as app_module
 from services import clients
 from utils.job_store import get_job, has_completed_download
+from validation import DEFAULT_FORMAT  # reverse downloads use the server default
 
 TRACK = {"id": "p1", "name": "Song", "artist": "Band", "artists": ["Band"], "album": "Album",
          "album_artist": "Band", "duration_ms": 1000}
@@ -105,7 +106,7 @@ def test_manual_artists_split_only_on_semicolons():
 def test_reverse_download_can_skip_a_song_already_in_the_library(library, monkeypatch):
     album = library / "Band" / "Album"
     album.mkdir(parents=True)
-    (album / "Song.m4a").write_bytes(b"x")
+    (album / f"Song.{DEFAULT_FORMAT}").write_bytes(b"x")
     monkeypatch.setattr(app_module.youtube_service, "extract_video_info",
                         lambda url: {"success": True, "video_id": "abcdefghijk", "duration": 1})
     monkeypatch.setattr(app_module.youtube_service, "download_by_video_id",
@@ -120,7 +121,7 @@ def test_reverse_download_can_skip_a_song_already_in_the_library(library, monkey
 def test_reverse_download_overwrites_nothing_by_default(library, monkeypatch):
     album = library / "Band" / "Album"
     album.mkdir(parents=True)
-    (album / "Song.m4a").write_bytes(b"old")
+    (album / f"Song.{DEFAULT_FORMAT}").write_bytes(b"old")
     monkeypatch.setattr(app_module.youtube_service, "extract_video_info",
                         lambda url: {"success": True, "video_id": "abcdefghijk", "duration": 1})
 
@@ -133,5 +134,5 @@ def test_reverse_download_overwrites_nothing_by_default(library, monkeypatch):
         "yt-again", "https://youtu.be/abcdefghijk", "navidrome", None,
         {"name": "Song", "artist": "Band", "album": "Album", "album_artist": "Band"}, "deezer", str(library))
     assert get_job("yt-again")["status"] == "completed"
-    assert (album / "Song.m4a").read_bytes() == b"old"  # a second copy, not an overwrite
-    assert (album / "Song (1).m4a").read_bytes() == b"new"
+    assert (album / f"Song.{DEFAULT_FORMAT}").read_bytes() == b"old"  # a second copy, not an overwrite
+    assert (album / f"Song (1).{DEFAULT_FORMAT}").read_bytes() == b"new"
