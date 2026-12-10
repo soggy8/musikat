@@ -44,7 +44,8 @@ jobs:
   # The page in a real browser (Chromium), against a real server with a fake
   # catalog and YouTube: search, downloads, albums, following, import, sharing
   ui:
-    runs-on: ubuntu-latest
+    # Playwright 1.57 has no Chromium build for Ubuntu 26.04 (ubuntu-latest)
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
