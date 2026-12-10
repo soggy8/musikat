@@ -37,9 +37,12 @@ def _norm_title(s: str) -> str:
 
 def _first_tag_value(audio: Any, keys: Tuple[str, ...]) -> Optional[str]:
     for k in keys:
-        if k not in audio:
+        try:
+            if k not in audio:
+                continue
+            v = audio[k]
+        except (KeyError, ValueError):  # e.g. "©ART" is not a valid Vorbis (FLAC/Ogg) key
             continue
-        v = audio[k]
         if isinstance(v, list):
             for item in v:
                 if item is None:

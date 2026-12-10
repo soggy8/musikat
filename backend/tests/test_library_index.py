@@ -223,3 +223,18 @@ def test_normalize_keeps_non_latin_titles():
 def test_first_artist_key_splits_featured_artists():
     assert library_index.first_artist_key("Calvin Harris feat. Rihanna") == "calvinharris"
     assert library_index.first_artist_key("Sam Smith with Normani") == "samsmith"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_a_flac_without_artist_tag_does_not_stop_the_scan(idx):
+    """Reading such a file used to raise on the MP4 key "©ART" and abort the whole scan."""
+    import subprocess
+
+    li, music, _ = idx
+    flac = music / "Band" / "LP" / "Band - Song.flac"
+    flac.parent.mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "flac",
+                    "-metadata", "title=Song", str(flac)], check=True)
+    _touch(music / "Other" / "Other - Track.mp3")
+    assert li.scan_library()["total"] == 2
+    assert li.find_track(artist="Band", title="Song", location="navidrome")
