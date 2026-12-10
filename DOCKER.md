@@ -32,7 +32,7 @@ Default catalog is **Deezer** (no API key). Optional **Spotify**: set credential
 A ready image is published for **amd64** and **arm64** (Raspberry Pi 4/5 with a 64-bit OS, other ARM boards):
 
 - `ghcr.io/soggy8/musikat:latest`: the newest commit on `main`
-- `ghcr.io/soggy8/musikat:1.3.0` (or `:1.3`): a fixed release (tags exist from v1.2.0 on)
+- `ghcr.io/soggy8/musikat:1.4.0` (or `:1.4`): a fixed release (tags exist from v1.2.0 on)
 
 In `docker-compose.yml`, comment out the `build:` block and uncomment `image: ghcr.io/soggy8/musikat:latest`, then run `docker compose pull && docker compose up -d`.
 
