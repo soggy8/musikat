@@ -256,3 +256,17 @@ def test_match_tracks_retries_with_the_main_artist():
     song = {"title": "Alchemy", "artist": "Above feat. Zoë Johnston", "album": "", "duration_ms": None}
     assert importers.match_tracks([song], search)[0]["track"]["id"] == "ab"
     assert queries == ["Above feat. Zoë Johnston Alchemy", "Above Alchemy"]
+
+
+def test_imports_survive_a_restart_and_resume(client):
+    from utils import import_store
+
+    songs = [{"title": "Hey", "artist": "Pixies", "album": "", "duration_ms": None},
+             {"title": "Debaser", "artist": "Pixies", "album": "", "duration_ms": None}]
+    job = import_store.create_import("resume1", "Saved list", "deezer", songs)
+    # As if the server stopped after matching the first song
+    import_store.save_progress("resume1", [{"song": songs[0], "track": track("dz1", "Hey", "Pixies")}])
+    app_module.resume_imports()
+    body = wait_done(client, job["id"])
+    assert [m["track"]["id"] for m in body["matches"]] == ["dz1", "dz2"]
+    assert any(i["id"] == "resume1" for i in client.get("/api/imports").json()["imports"])

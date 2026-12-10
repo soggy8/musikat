@@ -64,7 +64,7 @@ from utils.job_store import (  # noqa: E402
     reset_stale_inflight_jobs,
     upsert_job,
 )
-from utils import library_index  # noqa: E402
+from utils import import_store, library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
 from validation import (  # noqa: E402
     DEFAULT_FORMAT,
@@ -95,6 +95,7 @@ def get_metadata_service(provider: str):
 app = FastAPI(title="Musikat API", version="1.3.0")
 
 init_jobs_db()
+import_store.init_import_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
@@ -651,9 +652,7 @@ def download_playlist(request: PlaylistDownloadRequest):
 
 # ============ IMPORT (CSV, M3U, ListenBrainz, Last.fm) ============
 
-_imports: Dict[str, Dict] = {}
-_imports_lock = threading.Lock()
-MAX_IMPORTS_KEPT = 20
+SAVE_EVERY_SONGS = 5
 
 _IMPORT_READERS = {
     "csv": lambda r: {"name": r.name or "Imported CSV", "songs": importers.parse_csv(r.text or "")},
@@ -673,7 +672,7 @@ def start_import(request: ImportRequest):
     if not reader:
         raise HTTPException(status_code=400, detail=f"Unknown import kind. Use one of: {', '.join(_IMPORT_READERS)}")
     provider = resolve_metadata_provider(request.provider)
-    svc = get_metadata_service(provider)
+    get_metadata_service(provider)  # 400 if this catalog isn't set up
     try:
         listing = reader(request)
     except importers.ImportFailed as e:
@@ -682,31 +681,52 @@ def start_import(request: ImportRequest):
     if not songs:
         raise HTTPException(status_code=400, detail="No songs found in this list.")
 
-    import_id = secrets.token_hex(6)
-    job = {"id": import_id, "name": listing["name"][:200], "provider": provider, "status": "matching",
-           "done": 0, "total": len(songs), "matches": [], "error": None}
-    with _imports_lock:
-        _imports[import_id] = job
-        for old in list(_imports)[:-MAX_IMPORTS_KEPT]:
-            del _imports[old]
+    job = import_store.create_import(secrets.token_hex(6), listing["name"][:200], provider, songs)
+    _start_matching(job)
+    return {"import_id": job["id"], "name": job["name"], "total": job["total"]}
+
+
+def _start_matching(job: Dict) -> None:
+    """Match the songs not matched yet, saving progress as it goes."""
+    svc = get_metadata_service(job["provider"])
+    matches = list(job["matches"])
+
+    def progress(_n: int) -> None:
+        if len(matches) % SAVE_EVERY_SONGS == 0:
+            import_store.save_progress(job["id"], matches)
 
     def run() -> None:
         try:
-            job["matches"] = importers.match_tracks(
-                songs, svc.search_tracks, progress=lambda n: job.__setitem__("done", n))
-            job["status"] = "done"
+            for song in job["songs"][len(matches):]:
+                matches.extend(importers.match_tracks([song], svc.search_tracks))
+                progress(len(matches))
+            import_store.save_progress(job["id"], matches, status="done")
         except Exception as e:
-            job["status"], job["error"] = "error", str(e)
+            import_store.save_progress(job["id"], matches, status="error", error=str(e))
 
-    threading.Thread(target=run, daemon=True, name=f"import-{import_id}").start()
-    return {"import_id": import_id, "name": job["name"], "total": job["total"]}
+    threading.Thread(target=run, daemon=True, name=f"import-{job['id']}").start()
+
+
+def resume_imports() -> None:
+    for job in import_store.unfinished_imports():
+        print(f"Resuming import '{job['name']}' ({len(job['matches'])}/{job['total']} matched)")
+        _start_matching(job)
+
+
+resume_imports()
 
 
 def _get_import(import_id: str) -> Dict:
-    job = _imports.get(import_id)
+    job = import_store.get_import(import_id)
     if not job:
         raise HTTPException(status_code=404, detail="Import not found (it may have expired; start it again).")
     return job
+
+
+@app.get("/api/imports")
+def list_imports():
+    """The latest imports, newest first."""
+    return {"imports": import_store.list_imports()}
 
 
 @app.get("/api/import/{import_id}")
