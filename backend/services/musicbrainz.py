@@ -18,7 +18,7 @@ import requests
 from utils.library_index import normalize_text
 
 API = "https://musicbrainz.org/ws/2"
-USER_AGENT = "Musikat/1.4 ( https://github.com/soggy8/musikat )"
+USER_AGENT = "Musikat/1.5 ( https://github.com/soggy8/musikat )"
 MIN_INTERVAL_SEC = 1.1
 DURATION_TOLERANCE_MS = 5000
 
