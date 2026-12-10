@@ -113,6 +113,9 @@ TEMP_FILE_CLEANUP_DELAY_SEC = _number("TEMP_FILE_CLEANUP_DELAY_SEC", "60")
 # Embed lyrics from LRCLIB (synced when available) into downloaded files
 LYRICS_ENABLED = os.getenv("LYRICS_ENABLED", "true").lower().strip() in ("1", "true", "yes", "on")
 
+# Followed artists and synced playlists are checked for new music this often (0 = only on demand)
+SUBSCRIPTION_CHECK_HOURS = _number("SUBSCRIPTION_CHECK_HOURS", "6", float)
+
 # Importing loved/top songs from Last.fm needs an API key (free at https://www.last.fm/api)
 LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "").strip()
 

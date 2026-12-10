@@ -35,6 +35,7 @@
 
         <nav class="main-tabs" role="tablist" aria-label="Main">
             <button type="button" id="tabSearch" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panelSearch">Search</button>
+            <button type="button" id="tabFollowing" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelFollowing">Following</button>
             <button type="button" id="tabImport" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelImport">Import</button>
             <button type="button" id="tabSettings" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelSettings">Settings</button>
         </nav>
@@ -133,6 +134,37 @@
                 </div>
             </div>
             <div id="statusContent" class="status-content"></div>
+        </div>
+
+        <div id="panelFollowing" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabFollowing">
+            <div class="settings-section import-section">
+                <h2 class="settings-heading">Following</h2>
+                <p class="settings-lead" id="followingCheckInfo">New releases and new playlist songs are downloaded into your Navidrome library automatically.</p>
+                <ul id="followingList" class="import-list following-list"></ul>
+                <h3 class="following-subheading">Keep a list in sync</h3>
+                <form id="syncForm" class="settings-grid">
+                    <div class="settings-row">
+                        <label for="syncKind">List</label>
+                        <select id="syncKind" class="download-select">
+                            <option value="listenbrainz_series|Weekly Jams">ListenBrainz Weekly Jams</option>
+                            <option value="listenbrainz_series|Weekly Exploration">ListenBrainz Weekly Exploration</option>
+                            <option value="listenbrainz_series|Daily Jams">ListenBrainz Daily Jams</option>
+                            <option value="listenbrainz_loved">ListenBrainz loved songs</option>
+                            <option value="listenbrainz_playlist">ListenBrainz playlist</option>
+                            <option value="lastfm_loved">Last.fm loved songs</option>
+                            <option value="playlist">Deezer or Spotify playlist</option>
+                        </select>
+                        <p id="syncHint" class="settings-hint"></p>
+                    </div>
+                    <div class="settings-row">
+                        <label for="syncValue" id="syncValueLabel">User name</label>
+                        <input type="text" id="syncValue" class="text-input" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="settings-row">
+                        <button type="submit" id="syncBtn" class="btn btn-primary">Keep in sync</button>
+                    </div>
+                </form>
+            </div>
         </div>
 
         <div id="panelImport" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabImport">
@@ -243,6 +275,7 @@
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-secondary" id="closeAlbumModal">Close</button>
+                    <span id="albumModalFollow"></span>
                     <button class="btn btn-primary" id="downloadAlbumBtn">Download All</button>
                 </div>
             </div>
@@ -277,6 +310,7 @@
     <script src="{{ url_for('static', path='js/downloads.js') }}"></script>
     <script src="{{ url_for('static', path='js/collections.js') }}"></script>
     <script src="{{ url_for('static', path='js/import.js') }}"></script>
+    <script src="{{ url_for('static', path='js/following.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>
 </body>
 </html>

@@ -27,6 +27,13 @@ function renderCollectionModal(data) {
     const downloadAllBtn = document.getElementById('downloadAlbumBtn');
 
     title.textContent = data.name;
+    const followSlot = document.getElementById('albumModalFollow');
+    if (followSlot) {
+        followSlot.innerHTML = isPlaylist && data.id
+            ? followButtonHtml('playlist', data.id, data.provider || getMetadataProvider(), data.name)
+            : '';
+        refreshFollowButtons();
+    }
     if (downloadAllBtn) {
         downloadAllBtn.textContent = 'Download All';
         downloadAllBtn.disabled = false;
@@ -221,12 +228,16 @@ function renderArtistHeader(artist) {
             <div class="artist-header-name">${escapeHtml(artist.name || 'Artist')}</div>
             <div class="artist-header-meta">${albums.length} album${albums.length === 1 ? '' : 's'}</div>
         </div>
-        <button type="button" id="downloadArtistBtn" class="btn btn-primary artist-download-all"
-            ${local ? 'disabled title="Choose a Navidrome library under Settings → Download to"' : ''}>
-            Download all albums
-        </button>
+        <div class="artist-header-actions">
+            ${followButtonHtml('artist', artist.id, artist.provider || getMetadataProvider(), artist.name)}
+            <button type="button" id="downloadArtistBtn" class="btn btn-primary artist-download-all"
+                ${local ? 'disabled title="Choose a Navidrome library under Settings → Download to"' : ''}>
+                Download all albums
+            </button>
+        </div>
     `;
     header.classList.remove('hidden');
+    refreshFollowButtons();
     document.getElementById('downloadArtistBtn')?.addEventListener('click', () => startArtistDownload(artist));
 }
 

@@ -19,6 +19,8 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 - **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
 - **Soulseek (optional):** lossless FLAC downloads through [slskd](https://github.com/slskd/slskd), falling back to YouTube when a song isn't found. See [Soulseek](#soulseek-lossless-downloads).
 - **SoundCloud fallback:** when YouTube has no match or blocks the server, the song is looked for on SoundCloud (no account needed). Only uploads with the same title, artist and length are taken, so covers, remixes and 30-second previews of paid tracks are skipped. **Settings → Source** can also pick one source only. Turn it off with `SOUNDCLOUD_ENABLED=false`.
+- **Follow artists:** press **Follow** on an artist's page and their new albums and singles are downloaded into Navidrome as they come out (releases from before you followed are left alone; **Download all albums** gets those).
+- **Keep playlists in sync:** **Keep in sync** in a Deezer or Spotify playlist's window downloads it, then every song added to it later. The **Following** tab does the same for ListenBrainz Weekly Jams, Weekly Exploration, Daily Jams, loved songs and playlists, and Last.fm loved songs. Checks run every `SUBSCRIPTION_CHECK_HOURS` (default 6) or with **Check now**.
 - **Import song lists:** the **Import** tab reads a CSV file (Exportify, TuneMyMusic, Soundiiz or a spreadsheet), an M3U/M3U8 playlist from a music player, a ListenBrainz playlist link, your ListenBrainz or Last.fm loved and top songs. Each song is matched to the catalog (same title and artist; "feat." and remaster labels are ignored), you untick any you don't want, and the rest download like a playlist, skipping songs already in your library. Last.fm needs `LASTFM_API_KEY` (free at [last.fm/api](https://www.last.fm/api/account/create)); the rest need no account.
 - Download from YouTube using catalog metadata; optional **YouTube cookies** when YouTube blocks automation
 - Tags for MP3, M4A, FLAC, Opus and OGG: artist, album artist, album, disc and track number, date, genre, ISRC, cover art, and lyrics from [LRCLIB](https://lrclib.net) (time-synced when available)
@@ -107,6 +109,7 @@ The app writes files **on disk** under paths the server is allowed to use. Navid
 | `NAVIDROME_SYNC_ENABLED` | `true`/`false` — background scan of library paths to sync “already downloaded” hints (default on) |
 | `NAVIDROME_SYNC_INTERVAL_HOURS` | Between sync runs |
 | `NAVIDROME_SYNC_INITIAL_DELAY_SEC` | Delay before first sync after startup |
+| `SUBSCRIPTION_CHECK_HOURS` | How often followed artists and synced playlists are checked for new music (default `6`; `0` = only with **Check now**) |
 | `LASTFM_API_KEY` | Lets the Import tab read Last.fm loved and top songs (free key from [last.fm/api](https://www.last.fm/api/account/create)) |
 | `SOUNDCLOUD_ENABLED` | Look on SoundCloud when YouTube has no match (default `true`) |
 | `LIBRARY_INDEX_REFRESH_MINUTES` | How often the library index rescans your music folders for "In library" marks (default 10; only changed files are read). Settings → **Rescan library now** runs it at once. |
@@ -207,6 +210,10 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 | POST | `/api/link/resolve` | Body: `url` (Deezer/Spotify album or playlist link). Returns the album or playlist with its tracks, `type` and `provider` |
 | GET | `/api/playlist/{id}` | Playlist with tracks; `?provider=` |
 | POST | `/api/download/playlist` | Body: `playlist_id`, `provider`, plus the same options as album downloads |
+| GET | `/api/subscriptions` | Followed artists and synced lists, with their last check |
+| POST | `/api/subscriptions` | Follow or sync. Body: `kind` (`artist`, `playlist`, `listenbrainz_playlist`, `listenbrainz_series`, `listenbrainz_loved`, `lastfm_loved`), `ref` (artist or playlist id, link, user name, or `user\|Weekly Jams`), `provider`, `navidrome_library`, `format`, `quality`, `source` |
+| POST | `/api/subscriptions/{id}/check` | Check for new music now |
+| DELETE | `/api/subscriptions/{id}` | Stop following or syncing |
 | POST | `/api/import` | Read a song list and start matching it. Body: `kind` (`csv`, `m3u`, `listenbrainz_playlist`, `listenbrainz_loved`, `listenbrainz_top`, `lastfm_loved`, `lastfm_top`), `text` (file contents) or `value` (link or user name), optional `name`, `provider` |
 | GET | `/api/import/{id}` | Matching progress, then each song with its catalog `track` (or `null`) |
 | POST | `/api/import/{id}/download` | Body: `track_ids` plus the same options as playlist downloads |

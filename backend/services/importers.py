@@ -217,6 +217,26 @@ def _listenbrainz_user(user: str) -> str:
     return user
 
 
+LISTENBRAINZ_SERIES = ("Weekly Jams", "Weekly Exploration", "Daily Jams")
+
+
+def listenbrainz_series(user: str, series: str) -> Dict:
+    """The newest playlist of a series ListenBrainz makes for a user ("Weekly Jams"…)."""
+    user = _listenbrainz_user(user)
+    if series not in LISTENBRAINZ_SERIES:
+        raise ImportFailed(f"Choose one of: {', '.join(LISTENBRAINZ_SERIES)}.")
+    try:
+        data = _get_json(f"{LISTENBRAINZ_API}/user/{user}/playlists/createdfor", {"count": 50})
+    except NotFound:
+        raise ImportFailed(f"No ListenBrainz user named {user}.") from None
+    for item in data.get("playlists") or []:
+        p = item.get("playlist") or {}
+        if (p.get("title") or "").startswith(f"{series} for"):
+            listing = listenbrainz_playlist(p.get("identifier") or "")
+            return {**listing, "name": f"{user}'s {series} (ListenBrainz)"}
+    raise ImportFailed(f"ListenBrainz has no {series} playlist for {user} yet.")
+
+
 def listenbrainz_loved(user: str) -> Dict:
     user = _listenbrainz_user(user)
     songs: List[Optional[Dict]] = []

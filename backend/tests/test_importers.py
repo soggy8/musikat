@@ -270,3 +270,18 @@ def test_imports_survive_a_restart_and_resume(client):
     body = wait_done(client, job["id"])
     assert [m["track"]["id"] for m in body["matches"]] == ["dz1", "dz2"]
     assert any(i["id"] == "resume1" for i in client.get("/api/imports").json()["imports"])
+
+
+def test_listenbrainz_series_takes_the_newest(web):
+    answers, _ = web
+    new, old = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+    answers[("/user/rob/playlists/createdfor", None)] = {"playlists": [
+        {"playlist": {"title": "Daily Jams for rob, 2026-12-10", "identifier": f"https://listenbrainz.org/playlist/{old}"}},
+        {"playlist": {"title": "Weekly Jams for rob, week of 2026-12-07", "identifier": f"https://listenbrainz.org/playlist/{new}"}},
+    ]}
+    answers[(f"/playlist/{new}", None)] = {"playlist": {"title": "x", "track": [{"title": "Hey", "creator": "Pixies"}]}}
+    result = importers.listenbrainz_series("rob", "Weekly Jams")
+    assert result["name"] == "rob's Weekly Jams (ListenBrainz)"
+    assert titles(result["songs"]) == [("Pixies", "Hey")]
+    with pytest.raises(importers.ImportFailed, match="no Weekly Exploration"):
+        importers.listenbrainz_series("rob", "Weekly Exploration")

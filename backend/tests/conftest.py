@@ -21,6 +21,7 @@ def pytest_configure(config) -> None:
     os.environ["NAVIDROME_SYNC_ENABLED"] = "false"
     os.environ["LYRICS_ENABLED"] = "false"  # no LRCLIB calls from tests
     os.environ["SOUNDCLOUD_ENABLED"] = "false"  # no SoundCloud searches when a fake YouTube fails
+    os.environ["SUBSCRIPTION_CHECK_HOURS"] = "0"  # tests run checks themselves
 
 
 import pytest

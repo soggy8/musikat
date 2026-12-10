@@ -291,6 +291,7 @@ function setupMainTabs() {
             refreshLibraryIndexStats();
         },
         panelImport: () => typeof initImportPanel === 'function' && initImportPanel(),
+        panelFollowing: () => typeof initFollowingPanel === 'function' && initFollowingPanel(),
     };
     tabs.forEach((tab) => {
         tab.addEventListener('click', () => {

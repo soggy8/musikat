@@ -39,6 +39,7 @@ from models import (  # noqa: E402
     ArtistDownloadRequest,
     ImportDownloadRequest,
     ImportRequest,
+    SubscriptionRequest,
     DownloadRequest,
     LinkResolveRequest,
     PlaylistDownloadRequest,
@@ -64,6 +65,7 @@ from utils.job_store import (  # noqa: E402
     reset_stale_inflight_jobs,
     upsert_job,
 )
+import subscriptions  # noqa: E402
 from utils import import_store, library_index  # noqa: E402
 from utils.navidrome_library_sync import start_navidrome_library_sync_background  # noqa: E402
 from validation import (  # noqa: E402
@@ -96,6 +98,7 @@ app = FastAPI(title="Musikat API", version="1.3.0")
 
 init_jobs_db()
 import_store.init_import_db()
+subscriptions.init_subscriptions_db()
 _stale = reset_stale_inflight_jobs()
 if _stale:
     print(f"Reset {_stale} stale download job(s) (queued/processing) after server start")
@@ -122,6 +125,7 @@ templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 start_navidrome_library_sync_background(deezer_service, spotify_service)
 library_index.init_library_index_db()
 library_index.start_library_index_background()
+subscriptions.start_background(get_metadata_service)
 
 
 @app.exception_handler(CatalogUnavailable)
@@ -754,6 +758,80 @@ def download_import(import_id: str, request: ImportDownloadRequest):
         kind="playlist", source=resolve_source(request.source),
     )
     return {**result, "batch_id": f"import-{import_id}"}
+
+
+# ============ FOLLOWED ARTISTS AND SYNCED PLAYLISTS ============
+
+@app.get("/api/subscriptions")
+def list_subscriptions():
+    return {"subscriptions": subscriptions.list_all(), "check_hours": config.SUBSCRIPTION_CHECK_HOURS}
+
+
+@app.post("/api/subscriptions")
+def create_subscription(request: SubscriptionRequest):
+    """Follow an artist (new releases from now on) or sync a playlist or song list
+    (everything now, then what gets added). Downloads go into a Navidrome library."""
+    kind = request.kind
+    if kind not in subscriptions.KINDS:
+        raise HTTPException(status_code=400, detail=f"Unknown kind. Use one of: {', '.join(subscriptions.KINDS)}")
+    provider = resolve_metadata_provider(request.provider)
+    svc = get_metadata_service(provider)
+    ref = request.ref.strip()
+    existing = subscriptions.find(kind, provider, ref)
+    if existing:
+        existing.pop("known", None)
+        return {"subscription": existing, "already": True}
+
+    options = {
+        "navidrome_library": resolve_navidrome_library_path_optional(request.navidrome_library),
+        "format": resolve_format(request.format),
+        "quality": resolve_quality(request.quality),
+        "max_retries": clamp_download_retries(request.max_retries),
+        "source": resolve_source(request.source),
+    }
+    known: List[str] = []
+    if kind == "artist":
+        artist = svc.get_artist_details(ref)
+        if not artist:
+            raise HTTPException(status_code=404, detail="Artist not found")
+        name, art = artist.get("name") or "Artist", artist.get("artist_art")
+        # Only releases from now on; "Download all albums" is there for the rest
+        known = [str(a["id"]) for a in artist.get("albums") or [] if a.get("id")]
+    elif kind == "playlist":
+        playlist = svc.get_playlist_details(ref)
+        if not playlist:
+            raise HTTPException(status_code=404, detail="Playlist not found (it may be private)")
+        name, art = playlist.get("name") or "Playlist", playlist.get("album_art")
+    else:
+        try:
+            listing = subscriptions.LIST_KINDS[kind](ref)
+        except importers.ImportFailed as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except TypeError:
+            raise HTTPException(status_code=400, detail="Use \"user|Weekly Jams\" for a ListenBrainz series.") from None
+        name, art = listing["name"], None
+
+    sub = subscriptions.create(kind, provider, ref, name, art, options, known)
+    subscriptions.check_in_background(sub["id"], get_metadata_service)
+    sub.pop("known", None)
+    return {"subscription": {**sub, "status": "checking"}, "already": False}
+
+
+@app.post("/api/subscriptions/{sub_id}/check")
+def check_subscription(sub_id: str):
+    sub = subscriptions.get(sub_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Not found")
+    if sub["status"] != "checking":
+        subscriptions.check_in_background(sub_id, get_metadata_service)
+    return {"status": "checking"}
+
+
+@app.delete("/api/subscriptions/{sub_id}")
+def delete_subscription(sub_id: str):
+    if not subscriptions.delete(sub_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"deleted": True}
 
 
 @app.get("/api/import-sources")

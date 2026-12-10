@@ -83,6 +83,19 @@ class PlaylistDownloadRequest(BaseModel):
     source: Optional[str] = None
 
 
+class SubscriptionRequest(BaseModel):
+    """Follow an artist or keep a playlist/song list in sync. ref: artist or playlist id,
+    a ListenBrainz playlist link, a user name, or "user|Weekly Jams" for listenbrainz_series."""
+    kind: str
+    ref: str = Field(..., min_length=1, max_length=300)
+    provider: Optional[str] = None
+    navidrome_library: Optional[str] = None
+    format: Optional[str] = None
+    quality: Optional[str] = None
+    max_retries: Optional[int] = 0
+    source: Optional[str] = None
+
+
 class ImportRequest(BaseModel):
     """A song list to match to the catalog. kind: csv, m3u (text holds the file),
     listenbrainz_playlist (value is a link), listenbrainz_loved, listenbrainz_top,

@@ -15,6 +15,12 @@
     --border-color: #333333;
     --error-color: #e22134;
     --success-color: #1db954;
+    /* Names some rules use */
+    --primary: var(--primary-color);
+    --background: var(--bg-color);
+    --surface: var(--card-bg);
+    --surface-light: #2a2a2a;
+    --border: var(--border-color);
 }
 
 body {
@@ -1648,11 +1654,98 @@ button.album-card {
 
 @media (max-width: 480px) {
     .main-tabs {
-        gap: 6px;
+        gap: 4px;
         flex-wrap: nowrap;
     }
     .tab-btn {
         flex: 1;
-        padding: 10px 12px;
+        padding: 9px 6px;
+        font-size: 0.85rem;
+    }
+}
+
+/* ============ Following ============ */
+
+.following-list {
+    max-height: none;
+}
+
+.following-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.following-item:last-child {
+    border-bottom: 0;
+}
+
+.following-item img {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+.following-item img.is-round {
+    border-radius: 50%;
+}
+
+.following-item .import-item-text {
+    flex: 1;
+}
+
+.following-result {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.following-result.is-error {
+    color: var(--error-color);
+}
+
+.following-actions {
+    display: flex;
+    gap: 6px;
+    flex: none;
+}
+
+.btn-small {
+    padding: 6px 12px;
+    font-size: 0.8rem;
+}
+
+.following-empty {
+    padding: 16px;
+    color: var(--text-secondary);
+}
+
+.following-subheading {
+    margin: 28px 0 12px;
+    font-size: 1.05rem;
+}
+
+.artist-header-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.follow-btn.is-following {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+@media (max-width: 600px) {
+    .following-item {
+        flex-wrap: wrap;
+    }
+    .following-actions {
+        width: 100%;
+        justify-content: flex-end;
     }
 }
