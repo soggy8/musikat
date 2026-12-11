@@ -31,8 +31,25 @@ import pytest
 @pytest.fixture(autouse=True)
 def _clear_catalog_caches():
     """Catalog responses are cached in-process; keep tests independent."""
-    from services import deezer
+    from services import deezer, spotify_public
+    from services.spotify import SpotifyService
 
     deezer.clear_cache()
+    spotify_public.clear_cache()
+    SpotifyService._api_blocked_until = 0.0
     yield
     deezer.clear_cache()
+    spotify_public.clear_cache()
+    SpotifyService._api_blocked_until = 0.0
+
+
+@pytest.fixture(autouse=True)
+def _no_spotify_pages(monkeypatch):
+    """No requests to Spotify's public pages from tests; tests that need them stub _fetch."""
+    from services import spotify_public
+    from services.errors import CatalogUnavailable
+
+    def offline(kind, method, item_id, **kwargs):
+        raise CatalogUnavailable("Spotify's public pages are not read in tests")
+
+    monkeypatch.setattr(spotify_public, "_fetch", offline)

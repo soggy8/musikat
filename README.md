@@ -16,7 +16,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 - Search **Deezer** or **Spotify** for tracks, albums and artists, with results as you type (arrow keys + Enter to pick one)
 - **Artist pages:** see an artist's albums and singles and download the whole discography into a Navidrome library in one click
-- **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Spotify only allows public playlists made by users, not its own editorial ones like Today's Top Hits or Discover Weekly.
+- **Playlist import:** paste a Deezer or Spotify playlist (or album) link into the search box to download every track. Any public Spotify playlist works, however long, including Spotify's own like Today's Top Hits. When the Spotify API refuses (it needs Premium on the developer app's owner, and gives apps only that owner's playlists), Musikat reads playlists, albums and songs from Spotify's public pages with [SpotifyScraper](https://github.com/AliAkhtari78/SpotifyScraper): its embed page, then the web player's own API, anonymously, for songs past the first 100. That web player API isn't Spotify's public API and may be against Spotify's terms, but no Spotify account is used, so none can be banned. If Spotify changes it, Musikat says so instead of importing part of a playlist; update Musikat or use a Deezer link.
 - **Soulseek (optional):** lossless FLAC downloads through [slskd](https://github.com/slskd/slskd), falling back to YouTube when a song isn't found. See [Soulseek](#soulseek-lossless-downloads).
 - **Upgrade to FLAC:** with Soulseek set up, **Settings → Upgrade to FLAC** lists the MP3, M4A and other lossy files in your library. For each one you pick, a FLAC with the same title, artist and length is downloaded, the old file's tags, cover and lyrics are copied onto it, and it replaces the old file. Navidrome sees it as a new file, so play counts and stars on the old one don't carry over.
 - **Choose the source:** the list button next to a song's Download button opens every file found for it on Soulseek, YouTube and SoundCloud, side by side: format, bit depth and sample rate, size, length (and how far it is off), the uploader and their queue, or the match score with a link to listen first. Download exactly the one you want, for that one download.
@@ -55,7 +55,7 @@ Choose the catalog in the web UI (**Catalog**) or set `DEFAULT_METADATA_PROVIDER
 
 **Manual:** Python 3.10+ (3.11+ recommended), **FFmpeg** and **[Deno](https://deno.com)** on `PATH`, optional Navidrome instance  
 
-**Spotify** in the UI requires `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `backend/.env`. If Spotify errors say *"Active premium subscription required for the owner of the app"*, the Spotify account that owns the developer app needs Premium; Deezer works without any account.
+**Spotify** in the UI requires `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` in `backend/.env`. If Spotify errors say *"Active premium subscription required for the owner of the app"*, the Spotify account that owns the developer app needs Premium for search and artists; playlists, albums and songs still work by reading Spotify's public pages (see **Playlist import**). Deezer works without any account.
 
 ## Installation
 

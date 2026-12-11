@@ -10,6 +10,7 @@ import time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from services.errors import CatalogUnavailable, NotFound
+from services import spotify_public
 
 PLAYLIST_WITHHELD = (
     "Spotify only lets this app read the songs of playlists made (or co-edited) by the "
@@ -21,8 +22,14 @@ PLAYLIST_WITHHELD = (
 SEARCH_PAGE_SIZE = 10
 SEARCH_MAX_RESULTS = 50
 
+# After the API refuses for want of Premium, songs, albums and playlists are read
+# from Spotify's public pages without asking the API again for this long
+API_BLOCK_SECONDS = 600
+
 
 class SpotifyService:
+    _api_blocked_until = 0.0
+
     def __init__(self):
         if not config.SPOTIFY_CLIENT_ID or not config.SPOTIFY_CLIENT_SECRET:
             raise ValueError(
@@ -126,7 +133,45 @@ class SpotifyService:
         except NotFound:  # Spotify answers a malformed query with 400
             return []
 
+    def _api_usable(self) -> bool:
+        return time.monotonic() >= self._api_blocked_until
+
+    def _with_public_fallback(self, kind: str, api_fn, public_fn, item_id: str, on_missing: bool = False):
+        """api_fn(item_id), or the same from Spotify's public pages when the API
+        refuses (or, with on_missing, finds nothing: it can't see Spotify's own
+        playlists). Without Premium on the app owner, the API refuses everything."""
+        api_error: Optional[CatalogUnavailable] = None
+        if self._api_usable():
+            try:
+                result = api_fn(item_id)
+                if result is not None or not on_missing:
+                    return result
+            except CatalogUnavailable as e:
+                api_error = e
+                if "premium" in str(e).lower():
+                    SpotifyService._api_blocked_until = time.monotonic() + API_BLOCK_SECONDS
+        try:
+            result = public_fn(item_id)
+        except CatalogUnavailable as e:
+            if api_error:
+                raise type(e)(f"{e} ({api_error})") from e
+            raise
+        return result
+
     def get_track_details(self, track_id: str) -> Optional[Dict]:
+        return self._with_public_fallback("song", self._api_track_details, spotify_public.get_track_details, track_id)
+
+    def get_album_details(self, album_id: str) -> Optional[Dict]:
+        return self._with_public_fallback("album", self._api_album_details, spotify_public.get_album_details, album_id)
+
+    def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
+        """Playlist with all its tracks, from the API when it allows it and from
+        Spotify's public pages otherwise (also for Spotify's own playlists, which
+        the API doesn't show apps). None if it doesn't exist or is private."""
+        return self._with_public_fallback("playlist", self._api_playlist_details,
+                                          spotify_public.get_playlist_details, playlist_id, on_missing=True)
+
+    def _api_track_details(self, track_id: str) -> Optional[Dict]:
         try:
             track = self._call(self.client.track, track_id)
             return {
@@ -227,7 +272,7 @@ class SpotifyService:
         out["total_albums"] = len(albums)
         return out
 
-    def get_album_details(self, album_id: str) -> Optional[Dict]:
+    def _api_album_details(self, album_id: str) -> Optional[Dict]:
         try:
             album = self._call(self.client.album, album_id)
 
@@ -277,9 +322,9 @@ class SpotifyService:
             print(f"Error fetching album details: {e}")
             return None
 
-    def get_playlist_details(self, playlist_id: str) -> Optional[Dict]:
-        """Playlist with all its tracks. Spotify's own editorial and algorithmic
-        playlists are not available to API apps, so those return None.
+    def _api_playlist_details(self, playlist_id: str) -> Optional[Dict]:
+        """Playlist with all its tracks from the Web API. Spotify's own editorial
+        and algorithmic playlists are not available to API apps, so those return None.
 
         Since February 2026 Spotify gives Development Mode apps the songs of a
         playlist only if the app's owner made it or collaborates on it; for other

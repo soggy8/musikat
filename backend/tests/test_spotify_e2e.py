@@ -181,7 +181,12 @@ def test_withheld_playlist_explains_why(spotify):
     assert "Deezer link" in r.json()["detail"]
 
 
-def test_premium_refusal_and_unknown_track(spotify):
+def test_premium_refusal_and_unknown_track(spotify, monkeypatch):
+    from services import spotify_public
+
+    # The API refuses and Spotify's public pages can't be read either (tests are offline)
     r = spotify.get("/api/track/premium?provider=spotify")
     assert r.status_code == 502 and "Active premium subscription required" in r.json()["detail"]
+    # The public pages know no such song
+    monkeypatch.setattr(spotify_public, "_fetch", lambda *a, **k: None)
     assert spotify.get("/api/track/nope?provider=spotify").status_code == 404

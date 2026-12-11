@@ -645,11 +645,7 @@ def _get_playlist_or_404(provider: str, playlist_id: str) -> Dict:
     if not playlist:
         detail = "Playlist not found."
         if provider == "spotify":
-            detail += (
-                " Spotify only lets apps read public playlists made by users; its own"
-                " editorial and personalised playlists (e.g. Today's Top Hits, Discover Weekly)"
-                " and private playlists can't be imported."
-            )
+            detail += " Private Spotify playlists can't be imported; make it public or use a Deezer link."
         raise HTTPException(status_code=404, detail=detail)
     if not playlist["tracks"]:
         raise HTTPException(status_code=400, detail="This playlist has no downloadable tracks.")
