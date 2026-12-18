@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import uuid
 from typing import Dict, Optional, Tuple
+from urllib.parse import urlparse
 
 import mutagen
 from fastapi import HTTPException, UploadFile
@@ -23,6 +24,7 @@ from utils.job_store import upsert_job
 from validation import resolve_navidrome_library_path_optional
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+COVER_HOSTS = ("r2.dev", "droploud.com", "sndcdn.com")
 COPY_CHUNK_BYTES = 1024 * 1024
 ACCEPTED_EXTENSIONS = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aiff", ".ogg", ".opus"}
 # WAV and AIFF tags are unreliable, so they become FLAC first
@@ -106,6 +108,13 @@ def _parse_meta(raw: Optional[str]) -> Dict[str, str]:
     for key in ("cover_url", "source_url"):
         if fields[key] and not fields[key].lower().startswith(("http://", "https://")):
             raise HTTPException(status_code=400, detail=f"Upload details: {key} must start with http:// or https://")
+    # The server fetches the cover, and Musikat has no login: only image hosts Droploud uses
+    # (its R2 bucket, SoundCloud's CDN), so a browser cannot make the server call other addresses.
+    if fields["cover_url"]:
+        host = (urlparse(fields["cover_url"]).hostname or "").lower()
+        if not (fields["cover_url"].lower().startswith("https://")
+                and any(host == h or host.endswith("." + h) for h in COVER_HOSTS)):
+            fields["cover_url"] = ""
     return fields
 
 

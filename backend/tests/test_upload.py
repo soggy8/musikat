@@ -53,7 +53,7 @@ def test_mp3_with_meta_is_tagged_and_delivered(client: TestClient, spies) -> Non
         "name": "Song (Remix)",
         "artist": "Artist A; Artist B",
         "genre": "House",
-        "cover_url": "https://img.example.com/cover.jpg",
+        "cover_url": "https://pub-abc.r2.dev/covers/cover.jpg",
         "source": "droploud",
         "source_url": "https://droploud.example.com/track/123",
     }
@@ -81,7 +81,7 @@ def test_mp3_with_meta_is_tagged_and_delivered(client: TestClient, spies) -> Non
     assert track["artists"] == ["Artist A", "Artist B"]
     assert track["album"] == "Droploud"
     assert track["genre"] == "House"
-    assert track["album_art"] == "https://img.example.com/cover.jpg"
+    assert track["album_art"] == "https://pub-abc.r2.dev/covers/cover.jpg"
     assert track["external_url"] == "https://droploud.example.com/track/123"
     assert track["comment"] == "https://droploud.example.com/track/123"
 
@@ -191,3 +191,14 @@ def test_wav_is_converted_to_flac_before_delivery(client: TestClient, spies, tmp
     assert delivered.file_path.endswith(".flac")
     assert delivered.track_info["name"] == "Live Set"
     assert spies.tagged[0].file_path == delivered.file_path
+
+
+def test_cover_from_other_hosts_is_dropped():
+    """The server fetches the cover and Musikat has no login: only Droploud/SoundCloud image hosts."""
+    import uploads
+    meta = uploads._parse_meta('{"name": "x", "source": "droploud", "cover_url": "http://192.168.0.1/admin"}')
+    assert meta["cover_url"] == ""
+    meta = uploads._parse_meta('{"name": "x", "source": "droploud", "cover_url": "https://evil.example.com/a.jpg"}')
+    assert meta["cover_url"] == ""
+    meta = uploads._parse_meta('{"name": "x", "source": "droploud", "cover_url": "https://pub-a3c8.r2.dev/covers/a.jpg"}')
+    assert meta["cover_url"] == "https://pub-a3c8.r2.dev/covers/a.jpg"
