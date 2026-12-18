@@ -122,6 +122,7 @@ document.getElementById('queueFab')?.addEventListener('click', () => setQueueMin
 document.getElementById('queueMinimize')?.addEventListener('click', () => setQueueMinimized(true));
 
 document.getElementById('queueClearDone')?.addEventListener('click', clearFinishedQueueItems);
+document.getElementById('queueAddFile')?.addEventListener('click', () => uploadTrackFile({}));
 
 document.getElementById('rescanLibraryBtn')?.addEventListener('click', rescanLibrary);
 

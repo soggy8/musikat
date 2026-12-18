@@ -174,6 +174,8 @@ function attachRetryButton(trackId, track) {
     if (!statusItem) return;
     // FLAC upgrades are retried from Settings → Upgrade to FLAC, not as a song download
     if (String(trackId).startsWith('upgrade:')) return;
+    // A file added by hand has no catalog track to download again; add it again instead
+    if (String(trackId).startsWith('upload-')) return;
     const existing = statusItem.querySelector('.status-actions');
     if (existing) existing.remove();
     const row = document.createElement('div');
@@ -439,6 +441,84 @@ function updateTrackToDownloaded(trackId) {
         const actions = row.querySelector('.album-track-actions');
         if (actions) actions.innerHTML = `<span class="in-library-mark" title="In library">${ICON_CHECK}</span>`;
     }
+}
+
+// Files downloaded by hand, added with POST /api/upload (limits match uploads.py)
+const UPLOAD_ACCEPT = '.mp3,.m4a,.aac,.flac,.wav,.aiff,.ogg,.opus';
+const UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
+let uploadCounter = 0;
+
+/**
+ * Pick a file from this computer and add it to the library. meta (optional) fills in
+ * the tags: name, artist, album, genre, cover_url, source ('droploud' | 'upload'), source_url.
+ */
+function uploadTrackFile(meta = {}) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = UPLOAD_ACCEPT;
+    input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        if (file) startUpload(file, meta);
+    });
+    input.click();
+}
+
+function startUpload(file, meta) {
+    if (file.size > UPLOAD_MAX_BYTES) {
+        showError(`${file.name} is larger than 500 MB`);
+        return;
+    }
+    const tempId = `upload-pending-${++uploadCounter}`;
+    // What the queue shows for this file: the details given, else the file name
+    const shown = {
+        name: meta.name || file.name,
+        artist: meta.artist || '',
+        album: meta.source === 'droploud' ? 'Droploud' : (meta.album || ''),
+        album_art: meta.cover_url || null,
+    };
+
+    showDownloadStatus();
+    addStatusItem(tempId, shown, 'processing', `Uploading ${file.name}...`, 0);
+
+    const place = getDownloadLocationPlace();
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('meta', JSON.stringify(meta));
+    form.append('location', place.location);
+    const library = navidromeLibraryField(place).navidrome_library;
+    if (library) form.append('navidrome_library', library);
+
+    const xhr = new XMLHttpRequest();  // fetch cannot report upload progress
+    xhr.open('POST', resolveAppUrl('api/upload'));
+    xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+            updateStatusItem(tempId, 'processing', `Uploading ${file.name}...`, Math.round((e.loaded / e.total) * 90));
+        }
+    });
+    xhr.addEventListener('load', () => {
+        let body = {};
+        try {
+            body = JSON.parse(xhr.responseText || '{}');
+        } catch (err) {
+            // not JSON: the server's error page is not useful to show
+        }
+        removeStatusItem(tempId);
+        if (xhr.status >= 200 && xhr.status < 300 && body.job_id) {
+            // From here on the server job is tracked like any other download
+            activeDownloads.set(body.job_id, { status: 'processing', progress: 50, track: shown });
+            addStatusItem(body.job_id, shown, 'processing', 'File received, tagging next...', 50);
+            showDownloadStatus();
+            pollDownloadStatus(body.job_id, shown);
+        } else {
+            showError(errorDetail(body, `Could not add ${file.name}`));
+            updateQueueCount();
+        }
+    });
+    xhr.addEventListener('error', () => {
+        removeStatusItem(tempId);
+        showError(`Could not add ${file.name}: the connection to the server failed`);
+    });
+    xhr.send(form);
 }
 
 // The queue can be folded into a round button in the corner

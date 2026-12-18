@@ -8,6 +8,8 @@ const ICON_SOURCES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="cu
 
 const ICON_EXTERNAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42 9.3-9.29H14V3zM5 5h6v2H7v10h10v-4h2v6H5V5z"/></svg>';
 
+const ICON_UPLOAD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
+
 const sourcePicker = {
     track: null,
     tab: null,
@@ -58,7 +60,7 @@ function lengthChip(seconds, wantMs) {
     return `<span>${formatDuration(seconds * 1000)}${off}</span>`;
 }
 
-function droploudRow(c) {
+function droploudRow(c, index) {
     const info = [c.artist, c.genre, c.downloads != null ? `${c.downloads} downloads` : '']
         .filter(Boolean).map(String).join(' · ');
     const cover = c.cover_url
@@ -74,11 +76,13 @@ function droploudRow(c) {
             </div>
             <a class="btn btn-download candidate-select" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer"
                 title="Open on Droploud">${ICON_EXTERNAL}Open on Droploud</a>
+            <button type="button" class="btn btn-secondary candidate-select candidate-upload" data-add-file-index="${index}"
+                title="Add the file you downloaded from Droploud to the library">${ICON_UPLOAD}Add downloaded file</button>
         </div>`;
 }
 
 function candidateRow(source, c, index) {
-    if (source === 'droploud') return droploudRow(c);
+    if (source === 'droploud') return droploudRow(c, index);
     const want = sourcePicker.track?.duration_ms;
     let title;
     let sub;
@@ -224,6 +228,18 @@ function initSourcePicker() {
         renderSourceResults();
     });
     document.getElementById('sourceResults').addEventListener('click', (e) => {
+        const addBtn = e.target.closest('[data-add-file-index]');
+        if (addBtn && sourcePicker.track) {
+            // A file the user downloaded from Droploud by hand: pick it and it is tagged like a download
+            const c = (sourcePicker.results.droploud?.items || [])[Number(addBtn.dataset.addFileIndex)];
+            if (!c) return;
+            hideSourcePicker();
+            uploadTrackFile({
+                name: c.title, artist: c.artist, genre: c.genre, cover_url: c.cover_url,
+                source: 'droploud', source_url: c.url,
+            });
+            return;
+        }
         const btn = e.target.closest('[data-pick-index]');
         if (!btn || !sourcePicker.track) return;
         const source = sourcePicker.tab;

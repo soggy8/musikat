@@ -10,5 +10,7 @@ mutagen==1.48.1
 requests>=2.32.2,<3  # yt-dlp[default] requires >=2.32.2
 pydantic==2.14.4
 python-dotenv==1.2.4
+# Parses the file part of POST /api/upload (FastAPI needs it for uploads)
+python-multipart==0.0.36
 ytmusicapi==1.12.4
 yt-dlp-get-pot-rustypipe==0.2.0

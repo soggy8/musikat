@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 from urllib.parse import quote, unquote
 
 import requests
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import File, FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -24,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import config  # noqa: E402
+import uploads  # noqa: E402
 from downloads import (  # noqa: E402
     download_and_process,
     get_duplicate_download_reason,
@@ -438,6 +439,18 @@ def download_track(request: DownloadRequest):
         "message": f"Download started to {location_msg}",
         "track_id": request.track_id,
     }
+
+
+@app.post("/api/upload")
+def upload_track_file(
+    file: UploadFile = File(...),
+    meta: Optional[str] = Form(None),
+    location: Optional[str] = Form(None),
+    navidrome_library: Optional[str] = Form(None),
+):
+    """Add a file the user downloaded by hand (e.g. from Droploud). meta is optional JSON:
+    name, artist, album, genre, cover_url, source ('droploud' | 'upload'), source_url."""
+    return uploads.accept_upload(file, meta, location, navidrome_library)
 
 
 @app.post("/api/reverse/download")

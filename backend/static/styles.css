@@ -985,6 +985,14 @@ header h1 {
     flex-shrink: 0;
 }
 
+.candidate-upload svg,
+.queue-action-btn svg {
+    width: 14px;
+    height: 14px;
+    margin-right: 4px;
+    vertical-align: -2px;
+}
+
 .modal-footer {
     padding: 1rem 1.5rem;
     border-top: 1px solid var(--border);
