@@ -2,7 +2,7 @@
 // so the user can choose exactly which one to download.
 
 // Also used by settings.js and downloads.js (at run time, after this file loads)
-const SOURCE_LABELS = { soulseek: 'Soulseek', youtube: 'YouTube', soundcloud: 'SoundCloud' };
+const SOURCE_LABELS = { soulseek: 'Soulseek', youtube: 'YouTube', soundcloud: 'SoundCloud', droploud: 'Droploud' };
 
 const ICON_SOURCES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>';
 
@@ -16,8 +16,9 @@ const sourcePicker = {
 };
 
 function pickerSources() {
-    return ['soulseek', 'youtube', 'soundcloud'].filter((s) =>
-        s === 'youtube' || serverSources[s]);
+    // Droploud is search only, so it is always last and always listed
+    return [...['soulseek', 'youtube', 'soundcloud'].filter((s) =>
+        s === 'youtube' || serverSources[s]), 'droploud'];
 }
 
 function pickSourceButtonHtml(track) {
@@ -57,7 +58,27 @@ function lengthChip(seconds, wantMs) {
     return `<span>${formatDuration(seconds * 1000)}${off}</span>`;
 }
 
+function droploudRow(c) {
+    const info = [c.artist, c.genre, c.downloads != null ? `${c.downloads} downloads` : '']
+        .filter(Boolean).map(String).join(' · ');
+    const cover = c.cover_url
+        ? `<img class="candidate-cover" src="${escapeHtml(c.cover_url)}" alt="" loading="lazy">` : '';
+    return `
+        <div class="candidate-card">
+            ${cover}
+            <div class="candidate-info">
+                <div class="candidate-title-row">
+                    <div class="candidate-title" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</div>
+                </div>
+                ${info ? `<div class="candidate-channel">${escapeHtml(info)}</div>` : ''}
+            </div>
+            <a class="btn btn-download candidate-select" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer"
+                title="Open on Droploud">${ICON_EXTERNAL}Open on Droploud</a>
+        </div>`;
+}
+
 function candidateRow(source, c, index) {
+    if (source === 'droploud') return droploudRow(c);
     const want = sourcePicker.track?.duration_ms;
     let title;
     let sub;
@@ -121,7 +142,9 @@ function renderSourceResults() {
     } else if (!r.items.length) {
         const why = s === 'soulseek'
             ? `No ${serverSources.formats.map((f) => f.toUpperCase()).join(' or ') || 'FLAC'} file of this song with the right title, artist and length.`
-            : 'Nothing with the right title, artist and length.';
+            : s === 'droploud'
+                ? 'No remixes or edits of this song on Droploud.'
+                : 'Nothing with the right title, artist and length.';
         box.innerHTML = `<p class="source-status">${why}</p>`;
     } else {
         box.innerHTML = r.items.map((c, i) => candidateRow(s, c, i)).join('');

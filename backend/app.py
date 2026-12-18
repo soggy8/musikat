@@ -1094,9 +1094,10 @@ SOURCE_PICKER_LIMIT = 12
 def source_candidates(source: str, track_id: str, provider: Optional[str] = Query(None)):
     """Files for a track on one download source, best first, for the source picker.
     Soulseek takes about SOULSEEK_SEARCH_TIMEOUT_SEC; the others a few seconds."""
-    if source not in ("soulseek", "youtube", "soundcloud"):
+    if source not in ("soulseek", "youtube", "soundcloud", "droploud"):
         raise HTTPException(status_code=404, detail="Unknown source")
-    resolve_source(source)  # 400 when that source isn't set up here
+    if source != "droploud":  # always on, and not a download source
+        resolve_source(source)  # 400 when that source isn't set up here
     svc = get_metadata_service(resolve_metadata_provider(provider))
     track_info = svc.get_track_details(track_id)
     if not track_info:
@@ -1106,6 +1107,8 @@ def source_candidates(source: str, track_id: str, provider: Optional[str] = Quer
             found = clients.soulseek_service.find(track_info)
         elif source == "soundcloud":
             found = clients.soundcloud_service.find(track_info)
+        elif source == "droploud":
+            found = clients.droploud_service.find(track_info)
         else:
             found = youtube_service.search_candidates(
                 track_info["name"], track_info["artist"], track_info, num_results=8,

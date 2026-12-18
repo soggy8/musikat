@@ -5,6 +5,7 @@ from typing import Optional
 import config
 
 from services.deezer import DeezerService
+from services.droploud import DroploudService
 from services.itunes import ITunesService
 from services.metadata import MetadataService
 from services.navidrome import NavidromeService
@@ -25,6 +26,10 @@ except Exception as e:
 
 
 youtube_service = YouTubeService()
+
+
+# Search only (remixes and edits); needs no config
+droploud_service = DroploudService()
 
 
 metadata_service = MetadataService()

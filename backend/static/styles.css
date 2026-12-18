@@ -891,6 +891,14 @@ header h1 {
 
 /* thumbnail removed from candidate selection */
 
+.candidate-cover {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    object-fit: cover;
+    border-radius: 6px;
+}
+
 .candidate-info {
     flex: 1;
     min-width: 0;
