@@ -174,6 +174,8 @@ async function loadDownloadLocations() {
         return;
     }
     _downloadLocationRetryCount = 0;
+    // Only the admin account may add music to a Navidrome library; everyone else downloads to the browser
+    await accountReady;
 
     if (!sel.dataset.persist) {
         sel.dataset.persist = '1';
@@ -205,7 +207,7 @@ async function loadDownloadLocations() {
         if (r.ok) {
             try {
                 const data = await r.json();
-                libraries = data.libraries || [];
+                libraries = accountState.isAdmin ? data.libraries || [] : [];
                 libraries.forEach((lib) => {
                     const p = lib && lib.path != null ? String(lib.path) : '';
                     const v = `navidrome:${encodeURIComponent(p)}`;

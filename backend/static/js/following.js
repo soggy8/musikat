@@ -161,7 +161,7 @@ function refreshFollowButtons() {
 }
 
 function followButtonHtml(kind, ref, provider, name) {
-    return `<button type="button" class="btn btn-secondary follow-btn" data-follow-kind="${escapeHtml(kind)}"
+    return `<button type="button" class="btn btn-secondary follow-btn admin-only" data-follow-kind="${escapeHtml(kind)}"
         data-follow-ref="${escapeHtml(String(ref))}" data-follow-provider="${escapeHtml(provider)}"
         data-follow-name="${escapeHtml(name || '')}" aria-pressed="false">Follow</button>`;
 }

@@ -53,3 +53,14 @@ def _no_spotify_pages(monkeypatch):
         raise CatalogUnavailable("Spotify's public pages are not read in tests")
 
     monkeypatch.setattr(spotify_public, "_fetch", offline)
+
+
+@pytest.fixture(autouse=True)
+def _everyone_is_admin(monkeypatch, request):
+    """Most tests are about downloads into the library, which needs the admin account.
+    They run as the admin; test_accounts.py tests the real check."""
+    if request.module.__name__.endswith("test_accounts"):
+        return
+    import accounts
+
+    monkeypatch.setattr(accounts, "is_admin", lambda _request: True)

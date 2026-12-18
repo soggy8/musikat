@@ -31,11 +31,12 @@
         <header>
             <h1>🎵 Musikat</h1>
             <p class="subtitle">Search and add songs to your Navidrome server</p>
+            <div id="accountBar" class="account-bar hidden"></div>
         </header>
 
         <nav class="main-tabs" role="tablist" aria-label="Main">
             <button type="button" id="tabSearch" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panelSearch">Search</button>
-            <button type="button" id="tabFollowing" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelFollowing">Following</button>
+            <button type="button" id="tabFollowing" class="tab-btn admin-only" role="tab" aria-selected="false" aria-controls="panelFollowing">Following</button>
             <button type="button" id="tabImport" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelImport">Import</button>
             <button type="button" id="tabSettings" class="tab-btn" role="tab" aria-selected="false" aria-controls="panelSettings">Settings</button>
         </nav>
@@ -129,7 +130,7 @@
             <div class="queue-panel-header">
                 <h2>Download Queue <span id="queueCount" class="queue-count"></span></h2>
                 <div class="queue-panel-actions">
-                    <button type="button" id="queueAddFile" class="queue-action-btn" title="Add a file you downloaded by hand to the library">
+                    <button type="button" id="queueAddFile" class="queue-action-btn admin-only" title="Add a file you downloaded by hand to the library">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>Add file
                     </button>
                     <button type="button" id="queueClearDone" class="queue-action-btn">Clear done</button>
@@ -139,7 +140,7 @@
             <div id="statusContent" class="status-content"></div>
         </div>
 
-        <div id="panelFollowing" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabFollowing">
+        <div id="panelFollowing" class="tab-panel hidden admin-only" role="tabpanel" aria-labelledby="tabFollowing">
             <div class="settings-section import-section">
                 <h2 class="settings-heading">Following</h2>
                 <p class="settings-lead" id="followingCheckInfo">New releases and new playlist songs are downloaded into your Navidrome library automatically.</p>
@@ -237,7 +238,7 @@
                             <option value="local">Loading libraries…</option>
                         </select>
                     </div>
-                    <div class="settings-row hidden" id="downloadSourceRow">
+                    <div class="settings-row hidden admin-only" id="downloadSourceRow">
                         <label for="downloadSource">Download from</label>
                         <select id="downloadSource" class="download-select" title="Soulseek files keep their own format (for example FLAC); Format and Quality below apply to YouTube and SoundCloud downloads"></select>
                         <p class="settings-hint">Tried first for every download, followed artists and synced lists too. When a song isn't there, the other sources are tried and you're told which one it came from. The list button on a song picks a file for that one download.</p>
@@ -266,12 +267,12 @@
                             Auto-retry on failure (2 extra attempts)
                         </label>
                     </div>
-                    <div class="settings-row">
+                    <div class="settings-row admin-only">
                         <label>Library index</label>
                         <p class="settings-hint" id="libraryIndexStats">Finds songs already in your Navidrome library, whatever their file names or format.</p>
                         <button type="button" id="rescanLibraryBtn" class="btn btn-secondary" title="Scan your music folders again so 'In library' marks are up to date">Rescan library now</button>
                     </div>
-                    <div class="settings-row hidden" id="upgradeRow">
+                    <div class="settings-row hidden admin-only" id="upgradeRow">
                         <label>Upgrade to FLAC</label>
                         <p class="settings-hint">Replace MP3, M4A and other lossy files in your library with FLAC from Soulseek. Tags and covers are kept.</p>
                         <button type="button" id="openUpgradeBtn" class="btn btn-secondary">Choose files…</button>
@@ -323,6 +324,28 @@
         </div>
     </div>
 
+    <!-- Log in / register -->
+    <div id="accountModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+        <div class="modal-content account-modal">
+            <div class="modal-header">
+                <h2 id="accountModalTitle">Log in</h2>
+                <button type="button" class="modal-close" id="accountModalClose" aria-label="Close">&times;</button>
+            </div>
+            <form class="modal-body" id="accountForm">
+                <p class="modal-description" id="accountHint"></p>
+                <label for="accountUsername">Username</label>
+                <input type="text" id="accountUsername" class="text-input" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
+                <label for="accountPassword">Password</label>
+                <input type="password" id="accountPassword" class="text-input" autocomplete="current-password" required maxlength="200">
+                <p id="accountError" class="account-error hidden" role="alert"></p>
+                <div class="account-actions">
+                    <button type="button" id="accountSwitch" class="btn btn-secondary">Create an account</button>
+                    <button type="submit" id="accountSubmit" class="btn btn-primary">Log in</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Source picker: every file found for a song, per download source -->
     <div id="sourceModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sourceModalTitle">
         <div class="modal-content source-modal">
@@ -341,6 +364,7 @@
 
     <!-- Plain scripts sharing one global scope; order matters, main.js last. -->
     <script src="{{ url_for('static', path='js/core.js') }}"></script>
+    <script src="{{ url_for('static', path='js/accounts.js') }}"></script>
     <script src="{{ url_for('static', path='js/settings.js') }}"></script>
     <script src="{{ url_for('static', path='js/search.js') }}"></script>
     <script src="{{ url_for('static', path='js/reverse.js') }}"></script>

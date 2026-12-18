@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 from urllib.parse import quote, unquote
 
 import requests
-from fastapi import File, FastAPI, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, File, FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 # Imports below are relative to this folder, wherever the server is started from
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+import accounts  # noqa: E402
 import config  # noqa: E402
 import uploads  # noqa: E402
 from downloads import (  # noqa: E402
@@ -38,6 +39,7 @@ from downloads import (  # noqa: E402
     submit_download,
 )
 from models import (  # noqa: E402
+    AuthRequest,
     AlbumDownloadRequest,
     ArtistDownloadRequest,
     ImportDownloadRequest,
@@ -108,6 +110,8 @@ def get_metadata_service(provider: str):
 app = FastAPI(title="Musikat API", version="1.6.0")
 
 init_jobs_db()
+accounts.init_accounts_db()
+accounts.seed_admin()
 import_store.init_import_db()
 subscriptions.init_subscriptions_db()
 playlist_files.init_playlist_files_db()
@@ -187,6 +191,8 @@ async def require_login(request: Request, call_next):
             status_code=401,
             headers={"WWW-Authenticate": 'Basic realm="Musikat", charset="UTF-8"'},
         )
+    # Past the site login (AUTH_PASSWORD): counts as the admin (accounts.is_admin)
+    request.state.site_login = bool(config.AUTH_PASSWORD) and request.url.path not in AUTH_EXEMPT_PATHS
     return await call_next(request)
 
 
@@ -383,10 +389,11 @@ def get_track(track_id: str, provider: Optional[str] = Query(None)):
 
 
 @app.post("/api/download")
-def download_track(request: DownloadRequest):
+def download_track(request: DownloadRequest, http: Request):
     """Start downloading a track"""
     if request.location not in ["local", "navidrome"]:
         request.location = "local"
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
 
     provider = resolve_metadata_provider(request.provider)
     get_metadata_service(provider)
@@ -447,6 +454,7 @@ def upload_track_file(
     meta: Optional[str] = Form(None),
     location: Optional[str] = Form(None),
     navidrome_library: Optional[str] = Form(None),
+    _admin: None = Depends(accounts.require_admin),
 ):
     """Add a file the user downloaded by hand (e.g. from Droploud). meta is optional JSON:
     name, artist, album, genre, cover_url, source ('droploud' | 'upload'), source_url."""
@@ -454,8 +462,9 @@ def upload_track_file(
 
 
 @app.post("/api/reverse/download")
-def reverse_download(request: ReverseDownloadRequest):
+def reverse_download(request: ReverseDownloadRequest, http: Request):
     """Finalize reverse flow: download YouTube URL and tag with chosen track or manual metadata."""
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
     require_youtube_url(request.youtube_url)
     if not request.spotify_track_id:
         md = request.metadata or {}
@@ -540,8 +549,9 @@ def get_download_status(track_id: str):
 
 
 @app.post("/api/download/album")
-def download_album(request: AlbumDownloadRequest):
+def download_album(request: AlbumDownloadRequest, http: Request):
     """Start downloading all tracks from an album"""
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
     provider = resolve_metadata_provider(request.provider)
     svc = get_metadata_service(provider)
     album = svc.get_album_details(request.album_id)
@@ -562,8 +572,9 @@ ARTIST_ALBUM_CAP = 50
 
 
 @app.post("/api/download/artist")
-def download_artist(request: ArtistDownloadRequest):
+def download_artist(request: ArtistDownloadRequest, http: Request):
     """Queue downloads for all albums by an artist (skips tracks already in the library)."""
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
     provider = resolve_metadata_provider(request.provider)
     if request.location != "navidrome":
         # Browser downloads are fetched one track at a time by the page; hundreds of
@@ -672,8 +683,9 @@ def get_playlist(playlist_id: str, provider: Optional[str] = Query(None)):
 
 
 @app.post("/api/download/playlist")
-def download_playlist(request: PlaylistDownloadRequest):
+def download_playlist(request: PlaylistDownloadRequest, http: Request):
     """Download every track of a Deezer or Spotify playlist into the usual Artist/Album layout."""
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
     provider = resolve_metadata_provider(request.provider)
     playlist = _get_playlist_or_404(provider, request.playlist_id)
     # First, so the playlist is made even when every song is already in the library
@@ -799,8 +811,9 @@ def get_import(import_id: str):
 
 
 @app.post("/api/import/{import_id}/download")
-def download_import(import_id: str, request: ImportDownloadRequest):
+def download_import(import_id: str, request: ImportDownloadRequest, http: Request):
     """Download the chosen matches like a playlist."""
+    accounts.require_admin_for_library(http, request.location, request.navidrome_library)
     job = _get_import(import_id)
     if job["status"] != "done":
         raise HTTPException(status_code=409, detail="The songs are still being matched.")
@@ -834,7 +847,7 @@ def get_settings():
 
 
 @app.put("/api/settings")
-def put_settings(request: SettingsRequest):
+def put_settings(request: SettingsRequest, _admin: None = Depends(accounts.require_admin)):
     if request.download_source is not None:
         source = resolve_source(request.download_source)  # 400 when it isn't set up here
         if source == "auto":
@@ -868,7 +881,7 @@ def list_wanted():
 
 
 @app.post("/api/wanted/retry")
-def retry_wanted(request: WantedRetryRequest):
+def retry_wanted(request: WantedRetryRequest, _admin: None = Depends(accounts.require_admin)):
     """Try now: the songs given, or all of them."""
     if request.items:
         items = [x for x in (wanted.get(i.track_id, i.provider) for i in request.items) if x]
@@ -878,7 +891,7 @@ def retry_wanted(request: WantedRetryRequest):
 
 
 @app.delete("/api/wanted/{provider}/{track_id}")
-def delete_wanted(provider: str, track_id: str):
+def delete_wanted(provider: str, track_id: str, _admin: None = Depends(accounts.require_admin)):
     if not wanted.remove(track_id, provider):
         raise HTTPException(status_code=404, detail="Not found")
     return {"deleted": True}
@@ -913,7 +926,7 @@ def upgrade_files(navidrome_library: Optional[str] = None, q: str = "", offset: 
 
 
 @app.post("/api/upgrade")
-def start_upgrade(request: UpgradeRequest):
+def start_upgrade(request: UpgradeRequest, _admin: None = Depends(accounts.require_admin)):
     """Queue FLAC upgrades; each file becomes a job (id "upgrade:…") in the download queue."""
     soulseek = _require_soulseek()
     root = resolve_navidrome_library_path_optional(request.navidrome_library)
@@ -945,7 +958,7 @@ def list_subscriptions():
 
 
 @app.post("/api/subscriptions")
-def create_subscription(request: SubscriptionRequest):
+def create_subscription(request: SubscriptionRequest, _admin: None = Depends(accounts.require_admin)):
     """Follow an artist (new releases from now on) or sync a playlist or song list
     (everything now, then what gets added). Downloads go into a Navidrome library."""
     kind = request.kind
@@ -996,7 +1009,7 @@ def create_subscription(request: SubscriptionRequest):
 
 
 @app.post("/api/subscriptions/{sub_id}/check")
-def check_subscription(sub_id: str):
+def check_subscription(sub_id: str, _admin: None = Depends(accounts.require_admin)):
     sub = subscriptions.get(sub_id)
     if not sub:
         raise HTTPException(status_code=404, detail="Not found")
@@ -1006,7 +1019,7 @@ def check_subscription(sub_id: str):
 
 
 @app.delete("/api/subscriptions/{sub_id}")
-def delete_subscription(sub_id: str):
+def delete_subscription(sub_id: str, _admin: None = Depends(accounts.require_admin)):
     if not subscriptions.delete(sub_id):
         raise HTTPException(status_code=404, detail="Not found")
     playlist_files.forget(f"sub-{sub_id}")  # the playlist stays in Navidrome, no longer updated
@@ -1304,7 +1317,7 @@ def check_album_exists(
 
 
 @app.post("/api/library/reindex")
-def reindex_library():
+def reindex_library(_admin: None = Depends(accounts.require_admin)):
     """Rescan all library folders into the fingerprint index (no catalog requests)."""
     threading.Thread(target=library_index.scan_library, daemon=True, name="library-reindex").start()
     return {"status": "started", "message": "Library rescan started"}
@@ -1343,6 +1356,51 @@ async def get_available_formats():
         "soundcloud_enabled": config.SOUNDCLOUD_ENABLED,
         "playlist_files_enabled": config.PLAYLIST_FILES_ENABLED,
     }
+
+# ============ ACCOUNTS ============
+
+def _me_answer(request: Request) -> Dict:
+    user = accounts.current_user(request)
+    return {
+        "user": {"username": user["username"], "is_admin": user["is_admin"]} if user else None,
+        "is_admin": accounts.is_admin(request),
+        "site_login": bool(getattr(request.state, "site_login", False)),
+        "signup_allowed": config.ALLOW_SIGNUP,
+    }
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    return _me_answer(request)
+
+
+@app.post("/api/auth/register")
+def auth_register(body: AuthRequest, request: Request, response: Response):
+    if not config.ALLOW_SIGNUP:
+        raise HTTPException(status_code=403, detail="Registration is closed")
+    accounts.check_register_allowed(request)
+    user = accounts.create_user(body.username, body.password)
+    accounts.start_session(response, request, user["id"])
+    return {"user": {"username": user["username"], "is_admin": False}, "is_admin": False}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: AuthRequest, request: Request, response: Response):
+    accounts.check_login_allowed(request, body.username)
+    user = accounts.authenticate(body.username, body.password)
+    if not user:
+        accounts.record_login_failure(request, body.username)
+        raise HTTPException(status_code=401, detail="Wrong username or password")
+    accounts.clear_login_failures(request, body.username)
+    accounts.start_session(response, request, user["id"])
+    return {"user": {"username": user["username"], "is_admin": user["is_admin"]}, "is_admin": user["is_admin"]}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    accounts.end_session(response, request)
+    return {"user": None}
+
 
 @app.get("/api/health")
 async def health_check(request: Request):

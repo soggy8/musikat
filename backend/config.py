@@ -186,6 +186,14 @@ if SLSKD_URL and not SOULSEEK_ENABLED:
 AUTH_USERNAME = os.getenv("AUTH_USERNAME", "admin")
 AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "")
 
+# Optional user accounts (see accounts.py). Only the admin account may add music to
+# the Navidrome library or change server state; everyone else downloads to the browser.
+# The admin is created (or its password updated) from these at startup. Without them
+# there is no admin, unless the whole site is locked with AUTH_PASSWORD (which counts as admin).
+ADMIN_USERNAME = os.getenv("MUSIKAT_ADMIN_USERNAME", "").strip()
+ADMIN_PASSWORD = os.getenv("MUSIKAT_ADMIN_PASSWORD", "")
+ALLOW_SIGNUP = os.getenv("MUSIKAT_ALLOW_SIGNUP", "true").lower().strip() in ("1", "true", "yes", "on")
+
 # API Configuration
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = _number("API_PORT", "8000")

@@ -1959,3 +1959,79 @@ button.album-card {
 .wanted-head .following-subheading {
     margin: 0;
 }
+
+
+/* Accounts */
+body:not(.is-admin) .admin-only {
+    display: none !important;
+}
+
+header {
+    position: relative;
+}
+
+.account-bar {
+    position: absolute;
+    top: 12px;
+    right: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.9rem;
+}
+
+.account-name {
+    color: var(--text-secondary);
+}
+
+.account-badge {
+    margin-left: 4px;
+    padding: 1px 8px;
+    border: 1px solid var(--border);
+    border-radius: 50px;
+    font-size: 0.75rem;
+}
+
+.account-btn {
+    padding: 6px 14px;
+    background: transparent;
+    color: var(--text-primary, inherit);
+    border: 1px solid var(--border);
+    border-radius: 50px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.account-btn:hover {
+    border-color: var(--primary-color);
+}
+
+.account-modal {
+    max-width: 380px;
+}
+
+.account-modal label {
+    display: block;
+    margin: 0.75rem 0 0.25rem;
+    color: var(--text-secondary);
+}
+
+.account-modal .text-input {
+    width: 100%;
+}
+
+.account-error {
+    margin-top: 0.75rem;
+    color: #ff6b6b;
+}
+
+.account-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 1.25rem;
+}
+
+.account-actions .btn {
+    padding: 10px 18px;
+}

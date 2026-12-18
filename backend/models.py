@@ -186,3 +186,8 @@ class TracksExistsRequest(BaseModel):
 
 class LinkResolveRequest(BaseModel):
     url: str
+
+
+class AuthRequest(BaseModel):
+    username: str = ""
+    password: str = ""

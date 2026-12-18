@@ -159,6 +159,8 @@ NAVIDROME_MUSIC_LABELS=Rock,Classical
 | `PUID` / `PGID` | Docker only: run as this user and group instead of root, so new files in your library aren't owned by root (find yours with `id`) |
 | `YTDLP_AUTO_UPDATE` | Docker only: update yt-dlp each time the container starts (default `true`; set `false` to pin the version in the image) |
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | Optional login. When `AUTH_PASSWORD` is set, the web UI and API ask for this username (default `admin`) and password; API clients can also send `Authorization: Bearer <password>`. `/api/health` stays open. Set it if Musikat is reachable from outside your home network, since anyone who can open it can write files into your library. |
+| `MUSIKAT_ADMIN_USERNAME` / `MUSIKAT_ADMIN_PASSWORD` | Optional accounts. The admin account is created (or its password updated) from these at startup, and nobody can register that username. **Only the admin may add music to the Navidrome library or change server state.** Without them there is no admin, so nobody can write to Navidrome, unless the whole site is behind `AUTH_PASSWORD` (that login counts as admin). |
+| `MUSIKAT_ALLOW_SIGNUP` | Let visitors register a normal account (default `true`). Normal accounts and anonymous visitors can search, use the source picker and the Droploud finder, and download to their browser. |
 | `API_HOST` / `API_PORT` | Bind address |
 | `CORS_ORIGINS` | Comma-separated allowed origins |
 
@@ -207,6 +209,22 @@ Or `python app.py` if your entrypoint wraps uvicorn. The UI is served from the s
 3. **Download** — slskd fetches the Soulseek file, or yt-dlp fetches the YouTube or SoundCloud audio and FFmpeg converts if needed.
 4. **Tag** — Metadata service writes tags and artwork.
 5. **Deliver** — Either serve to the browser or copy into the chosen Navidrome root; optional Navidrome API notification for scanning.
+
+## Accounts and the admin
+
+Accounts are optional and separate from the `AUTH_PASSWORD` site lock, which keeps working unchanged. Users and sessions are stored in `jobs.db`; passwords use scrypt with a per-user salt, and the `musikat_session` cookie (HttpOnly, SameSite=Lax, Secure over https, 30 days) holds a random token whose hash is stored server-side. Endpoints: `POST /api/auth/register`, `/api/auth/login` (5 failures per 10 minutes for one address and username, then 429), `/api/auth/logout`, `GET /api/auth/me`.
+
+The server refuses these unless the caller is the admin account (or has passed the `AUTH_PASSWORD` login), with `403 {"detail": "Only the admin account can add music to the Navidrome library"}`:
+
+- `POST /api/download`, `/api/download/album`, `/api/download/artist`, `/api/download/playlist`, `/api/import/{id}/download`, `/api/reverse/download`: only when `location` is `navidrome` or a `navidrome_library` is sent (`location: "local"`, downloads to the browser, is open to everyone)
+- `POST /api/upload` (always)
+- `POST /api/subscriptions`, `POST /api/subscriptions/{id}/check`, `DELETE /api/subscriptions/{id}`
+- `POST /api/wanted/retry`, `DELETE /api/wanted/{provider}/{track_id}`
+- `POST /api/upgrade`
+- `POST /api/library/reindex`
+- `PUT /api/settings`
+
+The page hides these controls for everyone else; the checks above are the real protection.
 
 ## API (selected)
 

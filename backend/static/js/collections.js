@@ -231,7 +231,7 @@ function renderArtistHeader(artist) {
         </div>
         <div class="artist-header-actions">
             ${followButtonHtml('artist', artist.id, artist.provider || getMetadataProvider(), artist.name)}
-            <button type="button" id="downloadArtistBtn" class="btn btn-primary artist-download-all"
+            <button type="button" id="downloadArtistBtn" class="btn btn-primary artist-download-all admin-only"
                 ${local ? 'disabled title="Choose a Navidrome library under Settings → Download to"' : ''}>
                 Download all albums
             </button>

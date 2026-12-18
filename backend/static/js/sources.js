@@ -76,7 +76,7 @@ function droploudRow(c, index) {
             </div>
             <a class="btn btn-download candidate-select" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer"
                 title="Open on Droploud">${ICON_EXTERNAL}Open on Droploud</a>
-            <button type="button" class="btn btn-secondary candidate-select candidate-upload" data-add-file-index="${index}"
+            <button type="button" class="btn btn-secondary candidate-select candidate-upload admin-only" data-add-file-index="${index}"
                 title="Add the file you downloaded from Droploud to the library">${ICON_UPLOAD}Add downloaded file</button>
         </div>`;
 }
